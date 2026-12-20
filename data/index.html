@@ -631,6 +631,22 @@
       color: var(--muted)
     }
 
+    #pwm-controls { border: 0; padding: 0; margin: 0; min-width: 0 }
+    #pwm-controls input { accent-color: var(--acc); padding: 0 }
+    #pwm-controls input[type=checkbox] { width: auto }
+    #pwm-controls label { font-size: 14px; margin-top: 12px }
+    #pwm-controls .btn { flex: 1 }
+    .pwm-reading {
+      display: grid;
+      grid-template-columns: 6em minmax(0, 1fr) 3ch;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 0;
+      font-variant-numeric: tabular-nums
+    }
+    .pwm-reading progress { width: 100%; accent-color: var(--acc) }
+    .pwm-reading strong { text-align: right }
+    #pwm-status { margin: 12px 0 }
     @media(max-width:700px) {
       .wrap {
         padding: 12px
@@ -736,6 +752,7 @@
       <button class="tab-btn" data-tab="patterns">Patterns</button>
       <button class="tab-btn" data-tab="groups">Gruppen</button>
       <button class="tab-btn" data-tab="lights">Ausgänge</button>
+      <button class="tab-btn" data-tab="pwm">PWM-Diagnose</button>
     </div>
 
     <!-- STATUS -->
@@ -761,7 +778,7 @@
           </div>
           <p class="note" style="margin-top:10px">
             Captive-Portal aktiv im AP-Modus. Im STA-Modus ist die Seite auch über
-            <code>http://&lt;hostname&gt;.local</code> erreichbar.
+            <code>http://blaulicht.local</code> erreichbar.
           </p>
         </div>
         <div>
@@ -880,7 +897,7 @@
         <h3 style="margin:0">Gruppen</h3>
         <div class="toolbar">
           <button class="btn btn-acc" id="btn-grp-add">＋ Gruppe</button>
-          <button class="btn btn-ok" id="btn-grp-apply">▶ Anwenden (LEDs)</button>
+          <button class="btn btn-ok" id="btn-grp-apply">Speichern &amp; anwenden</button>
         </div>
       </div>
 
@@ -898,8 +915,9 @@
         <strong>Spalten-Erklärung (Gruppen):</strong>
         <ul>
           <li><b>ID</b>: Eindeutige Gruppennummer (frei wählbar).</li>
-          <li><b>Name</b> / <b>enabled</b>: Anzeigename; „enabled“ an/aus schaltet die gesamte Gruppe (Zeit wird
-            eingefroren).</li>
+          <li><b>Aktiv</b> schaltet die Gruppe ein. Beim Ausschalten pausiert das Pattern.</li>
+          <li><b>Invertiert</b> kehrt die Helligkeit aller Ausgänge dieser Gruppe um. Auch Pausen werden hell.
+            Eine deaktivierte Gruppe bleibt aus.</li>
           <li><b>Aktion</b>: Gruppe löschen.</li>
         </ul>
       </div>
@@ -938,6 +956,36 @@
           <li><b>Phase ms</b>: Zeitverschiebung innerhalb eines Pattern-Zyklus (für versetztes Blinken).</li>
           <li><b>Aktion</b>: Ausgang löschen.</li>
         </ul>
+      </div>
+    </section>
+
+    <section id="tab-pwm" class="card" style="display:none">
+      <div class="grid cols-2">
+        <div>
+          <h3 style="margin:0">Ausgang testen</h3>
+          <p class="note">Der Test ersetzt für 30 Sekunden das Pattern am gewählten GPIO, auch bei deaktivierter Gruppe. Die übrigen Ausgänge laufen weiter.</p>
+          <fieldset id="pwm-controls" disabled>
+            <label for="pwm-pin">Ausgang</label>
+            <select id="pwm-pin"></select>
+            <label for="pwm-level">Testwert · <output id="pwm-value" for="pwm-level">64</output> / 255</label>
+            <input id="pwm-level" type="range" min="0" max="255" value="64">
+            <label><input id="pwm-invert" type="checkbox"> Testwert und Fade invertieren</label>
+            <div class="row">
+              <button class="btn" id="pwm-off">Aus</button>
+              <button class="btn" id="pwm-on">Ein</button>
+              <button class="btn btn-acc" id="pwm-set">Wert testen</button>
+              <button class="btn btn-acc" id="pwm-fade">Fade</button>
+            </div>
+          </fieldset>
+          <p class="note">Ein und Aus setzen direkt 255 und 0. Der Fade blendet in je zwei Sekunden auf und ab. Die Testeinstellungen werden nicht gespeichert.</p>
+          <p id="pwm-status">Lade Ausgänge…</p>
+          <button class="btn btn-warn" id="pwm-stop" disabled>Test beenden</button>
+        </div>
+        <div>
+          <h3 style="margin:0">PWM-Werte</h3>
+          <p class="note">Momentaufnahme der LEDC-Werte von 0 bis 255. Kurze Blitze können zwischen zwei Abfragen liegen.</p>
+          <div id="pwm-readings"></div>
+        </div>
       </div>
     </section>
 
@@ -983,6 +1031,8 @@
     let hasApplyWifi = false;
     const pendingGroupToggleIds = new Set();
 
+    let outputPins = [];
+    let pwmChannels = [];
     const state = {
       wifi: { enabled: true, mode: "ap", ap: { ssid: "", password: "" }, sta: { ssid: "", password: "" } },
       patterns: [],
@@ -1016,7 +1066,8 @@
       return {
         id: Number(group.id || 0),
         name: group.name || "",
-        enabled: String(group.enabled) !== "false"
+        enabled: String(group.enabled) !== "false",
+        inverted: normalizeBoolean(group.inverted, false)
       };
     }
 
@@ -1221,7 +1272,7 @@
               warnings.push(`config.groups[${groupIndex}] ist ungültig und wurde übersprungen`);
               return [];
             }
-            pushUnknownKeys(group, ["id", "name", "enabled"], `config.groups[${groupIndex}]`, warnings);
+            pushUnknownKeys(group, ["id", "name", "enabled", "inverted"], `config.groups[${groupIndex}]`, warnings);
             const parsedId = Number(group.id);
             if (!Number.isFinite(parsedId)) {
               warnings.push(`config.groups[${groupIndex}].id ist ungültig und wurde übersprungen`);
@@ -1236,7 +1287,8 @@
             return [{
               id,
               name: typeof group.name === "string" ? group.name : "",
-              enabled: normalizeBoolean(group.enabled, true)
+              enabled: normalizeBoolean(group.enabled, true),
+              inverted: normalizeBoolean(group.inverted, false)
             }];
           });
         } else {
@@ -1248,19 +1300,24 @@
 
       if ("lights" in configSource) {
         if (Array.isArray(configSource.lights)) {
+          const pins = new Set(), channels = new Set();
           normalized.lights = configSource.lights.flatMap((light, lightIndex) => {
             if (!light || typeof light !== "object" || Array.isArray(light)) {
               warnings.push(`config.lights[${lightIndex}] ist ungültig und wurde übersprungen`);
               return [];
             }
             pushUnknownKeys(light, ["pin", "channel", "patternIndex", "extraPauseMs", "restOverrideMs", "groupId", "phase_ms"], `config.lights[${lightIndex}]`, warnings);
-            if (!Number.isFinite(Number(light.pin))) {
-              warnings.push(`config.lights[${lightIndex}].pin ist ungültig und wurde übersprungen`);
-              return [];
+            if (!outputPins.includes(light.pin) || pins.has(light.pin)) {
+              throw new Error(`Ausgang #${lightIndex}: GPIO ${light.pin} ist ungültig oder belegt`);
             }
+            if (!pwmChannels.includes(light.channel) || channels.has(light.channel)) {
+              throw new Error(`Ausgang #${lightIndex}: LEDC-Kanal ${light.channel} ist ungültig oder belegt`);
+            }
+            pins.add(light.pin);
+            channels.add(light.channel);
             return [{
-              pin: Math.max(0, normalizeInteger(light.pin, 0)),
-              channel: Math.max(0, normalizeInteger(light.channel, 0)),
+              pin: light.pin,
+              channel: light.channel,
               patternIndex: Math.max(0, normalizeInteger(light.patternIndex, 0)),
               extraPauseMs: normalizeInteger(light.extraPauseMs ?? light.restOverrideMs, -1),
               groupId: normalizeInteger(light.groupId, 0),
@@ -1383,23 +1440,11 @@
       }
     }
 
-    function computeExpectedHostName() {
-      const fallback = "blaulicht";
-      const base = (state.wifi?.ap?.ssid || "").trim() || location.hostname || fallback;
-      const normalized = base
-        .toLowerCase()
-        .replace(/\s+/g, "-")
-        .replace(/[^a-z0-9-]/g, "-")
-        .replace(/^-+|-+$/g, "");
-      return normalized || fallback;
-    }
-
     function getReconnectTarget() {
       if (state.wifi.mode === "sta" && String(state.wifi.enabled) !== "false") {
-        const hostName = computeExpectedHostName();
         return {
           modeLabel: "Clientmodus",
-          targetUrl: `http://${hostName}.local`,
+          targetUrl: "http://blaulicht.local",
           helperText: "Nach dem Wechsel in den WLAN-Clientmodus wird der ESP32 im Zielnetz unter diesem Hostnamen gesucht."
         };
       }
@@ -1736,19 +1781,25 @@
       nameInput.addEventListener("input", () => working.name = nameInput.value);
 
       const enabledSelect = el("select");
-      enabledSelect.innerHTML = '<option value="true">true</option><option value="false">false</option>';
+      enabledSelect.innerHTML = '<option value="true">Ja</option><option value="false">Nein</option>';
       enabledSelect.value = String(!!working.enabled);
       enabledSelect.addEventListener("change", () => working.enabled = enabledSelect.value === "true");
+
+      const invertedSelect = el("select");
+      invertedSelect.innerHTML = '<option value="false">Nein</option><option value="true">Ja</option>';
+      invertedSelect.value = String(working.inverted);
+      invertedSelect.addEventListener("change", () => working.inverted = invertedSelect.value === "true");
 
       content.append(
         createField("ID", idInput),
         createField("Name", nameInput),
-        createField("enabled", enabledSelect)
+        createField("Aktiv", enabledSelect),
+        createField("Invertiert", invertedSelect)
       );
 
       setModalContent({
         title: index >= 0 ? `Gruppe ${working.id} bearbeiten` : "Neue Gruppe",
-        subtitle: "Gruppen werden in einem eigenen Formular erstellt und bearbeitet.",
+        subtitle: "Bei invertierter Ausgabe werden helle Schritte dunkel und dunkle Schritte hell. Die Zeiten bleiben gleich.",
         content,
         onSave: () => {
           const duplicate = state.groups.some((group, gidx) => gidx !== index && Number(group.id) === Number(working.id));
@@ -1771,10 +1822,16 @@
       modalState.mode = index >= 0 ? "edit" : "create";
       modalState.index = index;
 
-      const fallbackChannel = Math.min(state.lights.length, 15);
+      const others = state.lights.filter((_, i) => i !== index);
+      const freePins = outputPins.filter(pin => !others.some(l => l.pin === pin));
+      const freeChannels = pwmChannels.filter(ch => !others.some(l => l.channel === ch));
+      if (!freePins.length || !freeChannels.length) {
+        toast("Kein freier GPIO oder LEDC-Kanal verfügbar", "err");
+        return;
+      }
       const working = cloneLight(index >= 0 ? state.lights[index] : {
-        pin: 21,
-        channel: fallbackChannel,
+        pin: -1,
+        channel: freeChannels[0],
         patternIndex: 0,
         extraPauseMs: -1,
         groupId: state.groups[0]?.id ?? 0,
@@ -1782,8 +1839,15 @@
       });
 
       const content = el("div", "grid cols-2");
-      const pinInput = el("input"); pinInput.type = "number"; pinInput.value = working.pin;
-      const chInput = el("input"); chInput.type = "number"; chInput.value = working.channel;
+      const pinInput = el("select");
+      fillSelectOptions(pinInput, [
+        { value: "", label: "GPIO auswählen" },
+        ...freePins.map(pin => ({ value: pin, label: `GPIO ${pin}` }))
+      ], freePins.includes(working.pin) ? working.pin : "");
+      pinInput.options[0].disabled = true;
+      const chInput = el("select");
+      fillSelectOptions(chInput, freeChannels.map(value => ({ value, label: String(value) })),
+        freeChannels.includes(working.channel) ? working.channel : freeChannels[0]);
       const patternSelect = el("select");
       fillSelectOptions(patternSelect, state.patterns.map((pattern, idx) => ({
         value: idx, label: `[${idx}] ${pattern.name || "(ohne Namen)"}`
@@ -1795,8 +1859,6 @@
       })), working.groupId);
       const phaseInput = el("input"); phaseInput.type = "number"; phaseInput.value = working.phase_ms;
 
-      pinInput.addEventListener("input", () => working.pin = Number(pinInput.value || 0));
-      chInput.addEventListener("input", () => working.channel = Number(chInput.value || 0));
       patternSelect.addEventListener("change", () => working.patternIndex = Number(patternSelect.value || 0));
       extraPauseInput.addEventListener("input", () => working.extraPauseMs = Number(extraPauseInput.value || -1));
       groupInput.addEventListener("change", () => working.groupId = Number(groupInput.value || 0));
@@ -1804,7 +1866,7 @@
 
       content.append(
         createField("GPIO", pinInput),
-        createField("LEDC ch", chInput),
+        createField("LEDC-Kanal", chInput),
         createField("Pattern", patternSelect),
         createField("Zusatzpause ms (-1=aus)", extraPauseInput),
         createField("Gruppe", groupInput),
@@ -1816,6 +1878,12 @@
         subtitle: "Ausgänge werden separat von der Listenansicht gepflegt.",
         content,
         onSave: () => {
+          if (!pinInput.value || !freePins.includes(Number(pinInput.value))) {
+            toast("Bitte einen gültigen GPIO auswählen", "err");
+            return false;
+          }
+          working.pin = Number(pinInput.value);
+          working.channel = Number(chInput.value);
           if (index >= 0) state.lights[index] = working;
           else state.lights.push(working);
           renderGroups();
@@ -1856,6 +1924,8 @@
       const sysR = await fetch("/api/sysinfo");
       if (sysR.ok) {
         const sys = await sysR.json();
+        outputPins = sys.output_pins || [];
+        pwmChannels = Array.from({ length: sys.max_ledc_channels }, (_, i) => i);
         $("#badge-board").textContent = `Board: ${sys.board_name || "?"} (${sys.num_lights}/${sys.max_led_outputs})`;
       }
 
@@ -1885,7 +1955,7 @@
       $("#sysinfo").innerHTML = `
         <strong>Board:</strong> ${s.board_name || "?"} <span class="muted">(${s.max_led_outputs || "?"} LED-Ausgänge)</span><br>
         <strong>LEDC:</strong> ${s.ledc_freq_hz} Hz / ${s.ledc_res_bits} Bit, Kanäle: ${s.max_ledc_channels}<br>
-        <strong>Ausgänge konfiguriert:</strong> ${s.num_lights} von ${s.max_led_outputs} möglichen<br>
+        <strong>PWM eingerichtet:</strong> ${s.attached_outputs ?? "–"} von ${s.num_lights} konfigurierten Ausgängen<br>
         <strong>Reset Pin:</strong> GPIO ${s.reset_pin || "?"}
         <div class="stats-grid">
           <div class="stat-card">
@@ -1915,9 +1985,6 @@
       $("#ap-pass").value = state.wifi.ap?.password || "";
       $("#sta-ssid").value = state.wifi.sta?.ssid || "";
       $("#sta-pass").value = state.wifi.sta?.password || "";
-      const hostName = computeExpectedHostName();
-      $("#sta-hostname").textContent = `${hostName}.local`;
-      $("#sta-hosturl").textContent = `http://${hostName}.local`;
       $("#sta-hostinfo").style.display = state.wifi.mode === "sta" ? "" : "none";
       $("#wifi-warning").textContent = hasWifiAPI ? "" : "Warnung: getrennte WLAN-Endpunkte nicht verfügbar – Speichern kann einen WLAN-Neustart auslösen.";
     }
@@ -1988,6 +2055,7 @@
         statusChip.style.background = group.enabled ? accent.bgSoft : "";
         statusChip.style.color = group.enabled ? accent.text : "";
         tags.appendChild(statusChip);
+        if (group.inverted) tags.appendChild(el("div", "group-chip", "Invertiert"));
         tags.appendChild(el("div", "group-chip", formatOutputCount(assignedLights.length)));
         body.appendChild(tags);
         body.appendChild(el("div", "entity-copy", `Zugeordnet: ${describeGroupLights(group.id)}`));
@@ -2052,6 +2120,9 @@
         const groupLabel = getGroupLabel(light.groupId);
         const body = el("div", "entity-meta");
         body.appendChild(el("div", "entity-title", `GPIO ${light.pin}, Kanal ${light.channel} • ${groupLabel}`));
+        if (!outputPins.includes(light.pin)) {
+          body.appendChild(el("strong", "", "Inaktiv – bitte einen gültigen Ausgang wählen"));
+        }
         body.appendChild(el("div", "entity-copy", `${patternName}, Phase ${light.phase_ms} ms, Zusatzpause ${light.extraPauseMs} ms`));
         const groupChip = el("div", "group-chip", groupLabel);
         groupChip.style.borderColor = accent.border;
@@ -2097,12 +2168,17 @@
     }
 
     async function saveConfigOnly() {
+      const invalid = state.lights.filter(light => !outputPins.includes(light.pin));
+      if (invalid.length) {
+        toast(`Bitte zuerst ungültige GPIOs korrigieren: ${invalid.map(l => l.pin).join(", ")}`, "err");
+        return false;
+      }
       const r = await fetch("/api/config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(collectConfigOnly())
       });
-      if (!r.ok) { toast("Speichern fehlgeschlagen (Config)", "err"); return false; }
+      if (!r.ok) { toast(await r.text() || "Speichern fehlgeschlagen (Config)", "err"); return false; }
       toast("Gespeichert (Config)", "ok");
       return true;
     }
@@ -2211,12 +2287,94 @@
       }
     }
 
+    const pwmPin = $("#pwm-pin"), pwmLevel = $("#pwm-level");
+    const pwmControls = $("#pwm-controls"), pwmStatus = $("#pwm-status");
+    let pwmVisible = false, pwmTimer, pwmRequest, pwmOwned = false;
+
+    function renderPwm(data) {
+      const pins = data.outputs.map(o => String(o.pin));
+      const active = data.mode !== "stop";
+      if (Array.from(pwmPin.options, o => o.value).join() !== pins.join()) {
+        fillSelectOptions(pwmPin, pins.map(value => ({value, label: "GPIO " + value})),
+          pins.includes(pwmPin.value) ? pwmPin.value : pins[0]);
+      }
+      pwmControls.disabled = !pins.length;
+      $("#pwm-stop").disabled = !active;
+      if (!active) pwmOwned = false;
+      pwmStatus.textContent = active
+        ? `GPIO ${data.pin} · ${data.mode === "fade" ? "Fade" : "Testwert"}${data.inverted ? " · invertiert" : ""} · noch ${Math.ceil(data.remaining_ms / 1000)} s`
+        : pins.length ? "Kein Test aktiv" : "Keine PWM-Ausgänge eingerichtet";
+      const readings = $("#pwm-readings");
+      readings.replaceChildren(...data.outputs.map(({pin, level}) => {
+        const row = el("div", "pwm-reading" + (pin === data.pin ? " hl" : ""));
+        const bar = el("progress");
+        bar.max = 255;
+        bar.value = level;
+        bar.setAttribute("aria-label", "GPIO " + pin);
+        row.append(el("span", "", "GPIO " + pin), bar, el("strong", "", level));
+        return row;
+      }));
+    }
+
+    async function requestPwm(command) {
+      clearTimeout(pwmTimer);
+      pwmRequest?.abort();
+      const controller = new AbortController();
+      pwmRequest = controller;
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      if (command) {
+        pwmOwned = command.mode !== "stop";
+        pwmControls.disabled = true;
+        $("#pwm-stop").disabled = false;
+      }
+      try {
+        const response = await fetch("/api/pwm", {
+          signal: controller.signal, cache: "no-store",
+          ...(command && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) })
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (pwmRequest === controller) renderPwm(data);
+      } catch {
+        if (pwmRequest !== controller) return;
+        pwmStatus.textContent = "Keine Bestätigung vom ESP32. Ein aktiver Test endet automatisch.";
+        $("#pwm-readings").replaceChildren();
+        pwmControls.disabled = true;
+      } finally {
+        clearTimeout(timeout);
+        if (pwmVisible && pwmRequest === controller) pwmTimer = setTimeout(() => requestPwm(), 500);
+      }
+    }
+
+    function leavePwm() {
+      pwmVisible = false;
+      clearTimeout(pwmTimer);
+      pwmRequest?.abort();
+      pwmRequest = null;
+      if (pwmOwned) {
+        pwmOwned = false;
+        navigator.sendBeacon("/api/pwm", new Blob([JSON.stringify({ mode: "stop" })], {type: "application/json"}));
+      }
+    }
+
+    pwmLevel.oninput = () => $("#pwm-value").textContent = pwmLevel.value;
+    $("#pwm-off").onclick = () => requestPwm({mode: "level", pin: Number(pwmPin.value), level: 0});
+    $("#pwm-on").onclick = () => requestPwm({mode: "level", pin: Number(pwmPin.value), level: 255});
+    $("#pwm-set").onclick = () => requestPwm({mode: "level", pin: Number(pwmPin.value), level: Number(pwmLevel.value), inverted: $("#pwm-invert").checked});
+    $("#pwm-fade").onclick = () => requestPwm({mode: "fade", pin: Number(pwmPin.value), inverted: $("#pwm-invert").checked});
+    $("#pwm-stop").onclick = () => requestPwm({mode: "stop"});
+    window.addEventListener("pagehide", leavePwm);
+
     document.querySelectorAll(".tab-btn").forEach(button => {
       button.addEventListener("click", () => {
         document.querySelectorAll(".tab-btn").forEach(node => node.classList.remove("active"));
         button.classList.add("active");
         const tab = button.dataset.tab;
-        ["status", "wifi", "patterns", "groups", "lights"].forEach(id => {
+        if (tab === "pwm" && !pwmVisible) {
+          pwmVisible = true;
+          requestPwm();
+        } else if (tab !== "pwm" && pwmVisible) leavePwm();
+        ["status", "wifi", "patterns", "groups", "lights", "pwm"].forEach(id => {
           $("#tab-" + id).style.display = id === tab ? "" : "none";
         });
       });
@@ -2252,7 +2410,7 @@
     $("#btn-pat-apply").addEventListener("click", applyConfigOnly);
 
     $("#btn-grp-add").addEventListener("click", () => openGroupModal());
-    $("#btn-grp-apply").addEventListener("click", applyConfigOnly);
+    $("#btn-grp-apply").addEventListener("click", saveConfigOnly);
 
     $("#btn-light-add").addEventListener("click", () => openLightModal());
     $("#btn-light-save").addEventListener("click", saveConfigOnly);

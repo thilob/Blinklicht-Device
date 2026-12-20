@@ -14,7 +14,7 @@ Die Software läuft auf verschiedenen ESP32-Boards und nutzt die jeweils vorhand
 - **Weboberfläche (GUI)**: läuft direkt im Browser (Handy, Tablet, PC), responsive gestaltet  
 - **Serielle Konsole (CLI)**: alle Funktionen auch über USB-Terminal steuerbar  
 - **Speicherung im Flash** (LittleFS): Konfiguration überlebt Neustarts  
-- **WLAN-Betrieb**: Access Point (AP) oder Station (STA, DHCP) mit mDNS (z. B. `http://blaulicht-xxxx.local`)  
+- **WLAN-Betrieb**: Access Point (AP) oder Station (STA, DHCP) mit mDNS (`http://blaulicht.local`)
 - **Captive Portal**: Im AP-Modus wird die Weboberfläche automatisch geöffnet  
 - **Brownout-Schutz**: externe Kondensatoren empfohlen (siehe unten)  
 
@@ -98,7 +98,27 @@ Beispiel für ein Doppelblitz-Pattern:
 - Pro Ausgang kann das Pattern individuell gewählt werden.  
 - Jeder Ausgang kann zusätzlich eine **Zusatzpause** bekommen, die auf den letzten Schritt des Patterns aufaddiert wird.  
 
+### PWM-Diagnose
+
+Im Reiter **PWM-Diagnose** wählst du einen eingerichteten GPIO. **Aus** und **Ein**
+setzen ihn auf 0 bzw. 255. **Wert testen** übernimmt den Schieberegler. **Fade**
+blendet in je zwei Sekunden auf und ab. Die Testinvertierung gilt für Schieberegler
+und Fade unabhängig von der Gruppe. Auch ein Ausgang einer ausgeschalteten Gruppe
+kann so kurzzeitig leuchten.
+
+Der ESP32 testet jeweils einen Pin. Das normale Pattern läuft im Hintergrund weiter.
+**Test beenden**, ein Wechsel zu einem anderen Testausgang oder der Ablauf von
+30 Sekunden geben den Ausgang wieder frei. Die Konfiguration bleibt unverändert.
+Die Anzeige liest die LEDC-Werte in Stichproben aus. Sie misst weder die Spannung
+am Pin noch die Helligkeit der LED.
+
 ### Gruppen
+- Mit `group set 3 inverted 1` invertierst du Gruppe 3 über die serielle Konsole. `group set 3 inverted 0` stellt sie zurück.
+- Unter **Gruppen → Bearbeiten → Invertiert** kannst du für jede Gruppe **Ja** oder **Nein** wählen.
+  Mit **Übernehmen** und anschließend **Speichern & anwenden** wird die Einstellung auf dem Gerät gespeichert.
+- Bei **Ja** wird jeder Helligkeitswert zu `255 - Wert`. Das gilt auch für Übergänge und Pausen.
+  Zeitablauf und Phase bleiben gleich. Deaktivierte Gruppen bleiben aus. Bestehende Gruppen ohne
+  diese Einstellung verwenden **Nein**.
 - Mehrere Ausgänge können zu **Gruppen** zusammengefasst werden.  
 - Eine Gruppe kann komplett **ein- oder ausgeschaltet** werden.  
 - Ist eine Gruppe aus, bleiben die LEDs dunkel (das Pattern pausiert).  
@@ -134,7 +154,7 @@ Man sieht, was man tippt (Echo-Funktion ist aktiv).
 Die **Web-UI** wird aus dem Flash geladen (`LittleFS`).  
 - Im AP-Modus erreichbar unter: `http://192.168.4.1`  
   (Captive Portal öffnet die Seite oft automatisch)  
-- Im STA-Modus unter: `http://<hostname>.local` oder über die vergebene DHCP-IP  
+- Im STA-Modus unter `http://blaulicht.local` oder über die vergebene DHCP-IP
 
 ### Funktionen:
 - WLAN konfigurieren (AP oder STA)  
@@ -147,6 +167,31 @@ Die Oberfläche ist **responsive** (Bootstrap-Layout) → funktioniert gut auf H
 ---
 
 ## Build & Flash (PlatformIO)
+
+Alle Profile verwenden Espressif32 9.0.0 mit Arduino-ESP32 4.0.0 und ArduinoJson 7.4.3.
+WebServer, WLAN, mDNS und LittleFS stammen aus dem Arduino-Framework.
+
+Seit Arduino-ESP32 3.0 richtet `ledcAttachChannel(pin, frequenz, auflösung, kanal)`
+den PWM-Ausgang ein. `ledcWrite(pin, helligkeit)` und `ledcDetach(pin)` verwenden die
+GPIO-Nummer. Jeder unabhängig gesteuerte Ausgang braucht einen eigenen GPIO und
+LEDC-Kanal. Die Statusseite zeigt, wie viele Ausgänge die Firmware einrichten konnte.
+Siehe [Espressifs Migrationsanleitung](https://docs.espressif.com/projects/arduino-esp32/en/latest/migration_guides/2.x_to_3.0.html#ledc)
+und [LEDC-Referenz](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/ledc.html).
+
+**Bei einem Update zuerst die Konfiguration über die Weboberfläche sichern.**
+`uploadfs` ersetzt das gesamte LittleFS einschließlich `/config.json`. Nach einem
+Dateisystem-Update das Backup wiederherstellen. Ein reines Firmware-Update mit
+unveränderter Partitionierung lässt das Dateisystem bestehen.
+
+Den PWM-Test kannst du auf dem Entwicklungsrechner ohne Board ausführen.
+Er simuliert die LEDC-Aufrufe und prüft unter anderem die Zuordnung von GPIO 23
+zu Kanal 0 und die Freigabe vor einem Pinwechsel.
+
+```bash
+g++ -std=c++17 tests/pwm_output.cpp -o pwm-test && ./pwm-test
+```
+
+### Installation
 
 1. Projekt in **VS Code / PlatformIO** öffnen  
 2. **Build** → Firmware kompilieren  

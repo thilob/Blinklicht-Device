@@ -7,9 +7,9 @@
 #include <FS.h>
 #include <esp32-hal-bt.h>
 #include <ESPmDNS.h>
-#include <soc/rtc_cntl_reg.h>
-#include <soc/soc.h>
+#include <vector>
 #include "board_config.h"  // Board-spezifische Pin-Konfiguration
+#include "pwm_output.h"
 
 /* =========================================================================
    Blaulicht-Controller (Multi-Board ESP32)
@@ -60,11 +60,22 @@ struct GroupCfg {
   int     id;
   String  name;
   bool    enabled;
+  bool    inverted = false;
 };
 
+static bool isOutputPin(long pin) {
+  if (pin < 0 || pin >= SOC_GPIO_PIN_COUNT || pin == RESET_WIFI_PIN) return false;
+#if defined(CONFIG_IDF_TARGET_ESP32)
+  if (pin >= 6 && pin <= 11) return false; // SPI flash
+  if (pin == 20) return false; // Nicht am DevKit herausgeführt
+  if (pin == 1 || pin == 3) return false; // UART0 für die serielle CLI
+#endif
+  return (SOC_GPIO_VALID_OUTPUT_GPIO_MASK & (1ULL << pin)) != 0;
+}
+
 struct LightCfg {
-  uint8_t pin;
-  uint8_t channel;        // 0..15
+  int pin; // Auch ungültige Altwerte zur Korrektur anzeigen.
+  int channel;
   uint8_t patternIndex;   // Index in patterns[]
   int     extraPauseMs;   // -1 => keine Zusatzpause; sonst Zusatzdauer für den letzten Step
   int     groupId;
@@ -75,6 +86,14 @@ static std::vector<Pattern>  patterns;
 static std::vector<GroupCfg> groups;
 static std::vector<LightCfg> lights;
 
+static bool outputAvailable(int pin, int channel, int skip = -1) {
+  if (!isOutputPin(pin) || channel < 0 || channel >= MAX_LEDC_CHANNELS) return false;
+  for (size_t i = 0; i < lights.size(); ++i) {
+    if ((int)i != skip && (lights[i].pin == pin || lights[i].channel == channel)) return false;
+  }
+  return true;
+}
+
 /// -------------------- WLAN-Config (persistiert) --------------------
 static bool   wifiEnabled  = true;    // Hauptschalter
 static String wifiModeCfg  = "ap";    // "ap" | "sta"
@@ -82,7 +101,7 @@ static String apSsidCfg    = "";      // leer => wird zu "Blaulicht-XXXX"
 static String apPassCfg    = "";      // leer => offener AP
 static String staSsidCfg   = "";
 static String staPassCfg   = "";
-static String hostName     = "";      // mDNS/Hostname (z. B. "blaulicht-xxxx")
+static constexpr char HOST_NAME[] = "blaulicht";
 
 static WebServer server(80);
 static bool serverRunning = false;
@@ -94,9 +113,9 @@ static volatile bool wifiRestartPending = false;
 static bool systemReady = false;
 
 /// -------------------- Helpers --------------------
-static bool isGroupEnabled(int gid) {
-  for (const auto &g : groups) if (g.id == gid) return g.enabled;
-  return true; // unbekannte Gruppe => nicht blockieren
+static const GroupCfg* findGroup(int gid) {
+  for (const auto &g : groups) if (g.id == gid) return &g;
+  return nullptr;
 }
 
 static String uniqueMacSuffix() {
@@ -107,24 +126,20 @@ static String uniqueMacSuffix() {
 static String makeDefaultApSsid() {
   return String("Blaulicht-") + uniqueMacSuffix();
 }
-static void sanitizeHostName(String &hn) {
-  hn.toLowerCase();
-  for (size_t i=0;i<hn.length();++i) {
-    char c=hn[i];
-    if (!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-')) hn.setCharAt(i,'-');
-  }
-  while (hn.startsWith("-")) hn.remove(0,1);
-  while (hn.endsWith("-")) hn.remove(hn.length()-1);
-  if (!hn.length()) hn = "esp32";
-}
 
 /// -------------------- Player für EINEN Ausgang --------------------
+static PwmTest pwmTest;
+
 class PatternPlayer {
 public:
-  PatternPlayer() = default;
+  bool attach(int lightIndex) {
+    boundLightIndex = lightIndex;
+    const auto &light = lights[lightIndex];
+    return output.attach(light.pin, light.channel);
+  }
 
-  void attach(uint8_t ledcChannel) { ch = ledcChannel; }
-  void bind(int lightIndex) { boundLightIndex = lightIndex; }
+  bool detach() { return output.detach(); }
+  int pin() const { return lights[boundLightIndex].pin; }
 
   void begin() {
     prev = 0;
@@ -136,22 +151,30 @@ public:
 
   void update() {
     if (!isValidBinding()) return;
+    updatePattern();
+    output.write(pwmTest.pin == pin() ? pwmTest.value(millis()) : patternDuty);
+  }
 
+private:
+  uint8_t patternDuty = 0;
+  void updatePattern() {
     const LightCfg &L = lights[boundLightIndex];
-    if ((size_t)L.patternIndex >= patterns.size()) { writeLevel(0); return; }
+    if ((size_t)L.patternIndex >= patterns.size()) { patternDuty = 0; return; }
     const Pattern &P = patterns[L.patternIndex];
-    if (P.steps.empty()) { writeLevel(0); return; }
+    if (P.steps.empty()) { patternDuty = 0; return; }
 
     if (!initialized) {
       initWithPhase(L, P);
       initialized = true;
     }
 
-    if (!isGroupEnabled(L.groupId)) {
-      writeLevel(0);
+    const GroupCfg* group = findGroup(L.groupId);
+    if (group && !group->enabled) {
+      patternDuty = 0;
       started = millis() - lastDt; // freeze
       return;
     }
+    inverted = group && group->inverted;
 
     const LEDStep &s = P.steps[idx];
     const uint16_t dur = effectiveDuration(L, P, idx, s.duration_ms);
@@ -172,18 +195,20 @@ public:
     writeLevel(cur);
   }
 
-private:
-  uint8_t ch = 0;
+  PwmOutput output;
   int     boundLightIndex = -1;
 
   bool     initialized = false;
+  bool     inverted = false;
   size_t   idx = 0;
   uint32_t started = 0;
   uint32_t lastDt  = 0;
   uint8_t  prev = 0;
   uint8_t  target = 0;
 
-  inline void writeLevel(uint8_t lvl) { ledcWrite(ch, applyGamma(lvl)); }
+  inline void writeLevel(uint8_t lvl) {
+    patternDuty = applyGamma(patternLevel(lvl, inverted));
+  }
 
   bool isValidBinding() const {
     return boundLightIndex >= 0 && (size_t)boundLightIndex < lights.size();
@@ -223,8 +248,6 @@ private:
     const LEDStep &s = P.steps[idx];
     prev = P.steps[ idx == 0 ? (P.steps.size()-1) : (idx-1) ].level;
     target = s.level;
-    if (!s.fade) writeLevel(target);
-
     started = millis() - (phase - acc);
     lastDt  = (phase - acc);
   }
@@ -278,6 +301,7 @@ static bool saveConfig() {
   for (const auto &g : groups) {
     JsonObject jg = jGroups.add<JsonObject>();
     jg["id"] = g.id; jg["name"] = g.name; jg["enabled"] = g.enabled;
+    jg["inverted"] = g.inverted;
   }
   // lights
   JsonArray jLights = doc["lights"].to<JsonArray>();
@@ -322,7 +346,8 @@ static bool loadConfig() {
 
   for (JsonObject jp : doc["patterns"].as<JsonArray>()) {
     Pattern p; p.name = jp["name"].as<const char*>();
-    for (JsonObject js : jp["steps"].as<JsonArray>()) {
+    JsonArray steps = jp["steps"].as<JsonArray>();
+    for (JsonObject js : steps) {
       LEDStep st;
       st.duration_ms = (uint16_t)(js["duration_ms"] | 0);
       st.level       = (uint8_t) (js["level"]       | 0);
@@ -337,13 +362,14 @@ static bool loadConfig() {
     g.id      = (int)(jg["id"]      | 0);
     g.name    = jg["name"].as<const char*>();
     g.enabled = (bool)(jg["enabled"] | true);
+    g.inverted = jg["inverted"] | false;
     groups.push_back(std::move(g));
   }
 
   for (JsonObject jl : doc["lights"].as<JsonArray>()) {
     LightCfg L;
-    L.pin            = (uint8_t)(jl["pin"]            | 255);
-    L.channel        = (uint8_t)(jl["channel"]        | 0);
+    L.pin            = jl["pin"].is<int>() ? jl["pin"].as<int>() : -1;
+    L.channel        = jl["channel"] | -1;
     L.patternIndex   = (uint8_t)(jl["patternIndex"]   | 0);
     if (!jl["extraPauseMs"].isNull())      L.extraPauseMs = (int)(jl["extraPauseMs"] | -1);
     else                                   L.extraPauseMs = (int)(jl["restOverrideMs"] | -1);
@@ -416,32 +442,32 @@ static void makeDefaultConfig() {
   }
 }
 
-/// Hardware Setup (nur LEDC, keine Player-Initialisierung)
 static void setupHardware() {
-  Serial.println("Initialisiere LEDs schrittweise (Brownout-Schutz)...");
-  for (const auto &L : lights) {
-    if (L.channel >= MAX_LEDC_CHANNELS) continue;
-    ledcSetup(L.channel, LEDC_FREQ_HZ, LEDC_RES_BITS);
-    ledcAttachPin(L.pin, L.channel);
-    ledcWrite(L.channel, 0);
+  pwmTest = {};
+  for (auto &player : players) {
+    if (!player.detach()) Serial.println("LEDC: GPIO nicht freigegeben");
+  }
+  players.clear();
+  players.reserve(min<size_t>(lights.size(), MAX_LEDC_CHANNELS));
+  bool used[MAX_LEDC_CHANNELS] = {};
+  for (size_t i = 0; i < lights.size(); ++i) {
+    const auto &L = lights[i];
+    PatternPlayer player;
+    if (!isOutputPin(L.pin) || L.channel < 0 || L.channel >= MAX_LEDC_CHANNELS ||
+        used[L.channel] || !player.attach(i)) {
+      Serial.printf("LEDC: GPIO %d, Kanal %d inaktiv\n", L.pin, L.channel);
+      continue;
+    }
+    used[L.channel] = true;
+    players.push_back(std::move(player));
     delay(10);  // Brownout-Schutz: Stromspitzen vermeiden
   }
   Serial.println("LEDs initialisiert.");
 }
 
-/// Player binden & starten (getrennt von Hardware-Setup)
+/// Zeitbasis erst nach dem WLAN-Start setzen.
 static void startPlayers() {
-  players.clear();
-  players.reserve(min<size_t>(lights.size(), MAX_LEDC_CHANNELS));
-
-  for (size_t i = 0; i < lights.size(); ++i) {
-    if (lights[i].channel >= MAX_LEDC_CHANNELS) continue;
-    PatternPlayer player;
-    player.attach(lights[i].channel);
-    player.bind((int)i);
-    player.begin();
-    players.push_back(std::move(player));
-  }
+  for (auto &player : players) player.begin();
 }
 
 /// Hardware anwenden (LEDC setup/attach) + Player binden & (re)starten
@@ -541,6 +567,7 @@ static void handleGetConfig() {
   for (const auto &g : groups) {
     JsonObject jg = jGroups.add<JsonObject>();
     jg["id"] = g.id; jg["name"] = g.name; jg["enabled"] = g.enabled;
+    jg["inverted"] = g.inverted;
   }
   // lights
   JsonArray jLights = doc["lights"].to<JsonArray>();
@@ -571,12 +598,29 @@ static void handlePutConfig() {
     addCORS(); server.send(400,"text/plain","Invalid JSON structure (patterns/groups/lights required)"); return;
   }
 
+  bool usedPins[SOC_GPIO_PIN_COUNT] = {};
+  bool usedChannels[MAX_LEDC_CHANNELS] = {};
+  for (JsonVariantConst light : doc["lights"].as<JsonArrayConst>()) {
+    JsonVariantConst pin = light["pin"];
+    JsonVariantConst channel = light["channel"];
+    if (!pin.is<int>() || !isOutputPin(pin.as<int>()) || usedPins[pin.as<int>()]) {
+      addCORS(); server.send(400, "text/plain", "Ungültiger GPIO für LED-Ausgang"); return;
+    }
+    if (!channel.is<unsigned>() || channel.as<unsigned>() >= MAX_LEDC_CHANNELS ||
+        usedChannels[channel.as<unsigned>()]) {
+      addCORS(); server.send(400, "text/plain", "LEDC-Kanal ungültig oder bereits belegt"); return;
+    }
+    usedPins[pin.as<int>()] = true;
+    usedChannels[channel.as<unsigned>()] = true;
+  }
+
   // KEINE WLAN-Felder anfassen.
   patterns.clear(); groups.clear(); lights.clear();
 
   for (JsonObject jp : doc["patterns"].as<JsonArray>()) {
     Pattern p; p.name = jp["name"].as<const char*>();
-    for (JsonObject js : jp["steps"].as<JsonArray>()) {
+    JsonArray steps = jp["steps"].as<JsonArray>();
+    for (JsonObject js : steps) {
       LEDStep st;
       st.duration_ms = (uint16_t)(js["duration_ms"] | 0);
       st.level       = (uint8_t) (js["level"]       | 0);
@@ -590,12 +634,13 @@ static void handlePutConfig() {
     g.id      = (int)(jg["id"]      | 0);
     g.name    = jg["name"].as<const char*>();
     g.enabled = (bool)(jg["enabled"] | true);
+    g.inverted = jg["inverted"] | false;
     groups.push_back(std::move(g));
   }
   for (JsonObject jl : doc["lights"].as<JsonArray>()) {
     LightCfg L;
-    L.pin            = (uint8_t)(jl["pin"]            | 255);
-    L.channel        = (uint8_t)(jl["channel"]        | 0);
+    L.pin            = jl["pin"].as<int>();
+    L.channel        = jl["channel"].as<int>();
     L.patternIndex   = (uint8_t)(jl["patternIndex"]   | 0);
     if (!jl["extraPauseMs"].isNull())      L.extraPauseMs = (int)(jl["extraPauseMs"] | -1);
     else                                   L.extraPauseMs = (int)(jl["restOverrideMs"] | -1);
@@ -692,6 +737,53 @@ static void handleApplyWifi() {
   wifiRestartPending = true;
 }
 
+static void updateOutputs() {
+  if (!pwmTest.remaining(millis())) pwmTest.pin = -1;
+  for (auto &player : players) player.update();
+}
+
+static void handlePwmTest() {
+  if (!systemReady || wifiRestartPending) {
+    server.send(503, "text/plain", "Controller startet"); return;
+  }
+  JsonDocument doc;
+  if (server.method() == HTTP_POST) {
+    if (deserializeJson(doc, server.arg("plain"))) {
+      server.send(400, "text/plain", "Ungültiges JSON"); return;
+    }
+    const String mode = doc["mode"] | "";
+    if (mode == "stop") {
+      pwmTest = {};
+    } else {
+      int pin = doc["pin"].is<int>() ? doc["pin"].as<int>() : -1;
+      bool attached = false;
+      for (const auto &player : players) if (player.pin() == pin) attached = true;
+      if (!attached || (mode != "level" && mode != "fade") ||
+          (mode == "level" && !doc["level"].is<uint8_t>()) ||
+          (!doc["inverted"].isNull() && !doc["inverted"].is<bool>())) {
+        server.send(400, "text/plain", "Ungültiger PWM-Test"); return;
+      }
+      pwmTest = {pin, millis(), doc["level"].as<uint8_t>(), mode == "fade", doc["inverted"] | false};
+    }
+    doc.clear();
+  }
+  updateOutputs();
+  doc["pin"] = pwmTest.pin;
+  doc["mode"] = pwmTest.pin < 0 ? "stop" : (pwmTest.fade ? "fade" : "level");
+  doc["remaining_ms"] = pwmTest.remaining(millis());
+  doc["inverted"] = pwmTest.inverted;
+  JsonArray outputs = doc["outputs"].to<JsonArray>();
+  for (const auto &player : players) {
+    JsonObject row = outputs.add<JsonObject>();
+    row["pin"] = player.pin();
+    // Arduino-ESP32 setzt bei 100 % den Hardware-Zähler auf 256.
+    row["level"] = min<uint32_t>(255, ledcRead(player.pin()));
+  }
+  String json;
+  serializeJson(doc, json);
+  sendJSON(json);
+}
+
 /// -------------------- WIFI Start/Stop + Routen --------------------
 static void startServerRoutes() {
   // Favicon & Touch-Icons -> leere 204-Antwort
@@ -731,6 +823,8 @@ static void startServerRoutes() {
 
   // APIs
   server.on("/api/config",  HTTP_GET, handleGetConfig);
+  server.on("/api/pwm", HTTP_GET, handlePwmTest);
+  server.on("/api/pwm", HTTP_POST, handlePwmTest);
   server.on("/api/config",  HTTP_PUT, handlePutConfig);
   server.on("/api/config/apply", HTTP_POST, handleApplyConfig);
 
@@ -749,7 +843,12 @@ static void startServerRoutes() {
     doc["ledc_freq_hz"]      = LEDC_FREQ_HZ;
     doc["ledc_res_bits"]     = LEDC_RES_BITS;
     doc["num_lights"]        = (uint32_t)lights.size();
+    doc["attached_outputs"]  = (uint32_t)players.size();
     doc["reset_pin"]         = RESET_WIFI_PIN;
+    JsonArray pins = doc["output_pins"].to<JsonArray>();
+    for (int pin = 0; pin < SOC_GPIO_PIN_COUNT; ++pin) {
+      if (isOutputPin(pin)) pins.add(pin);
+    }
     doc["heap_free_bytes"]   = ESP.getFreeHeap();
     doc["heap_total_bytes"]  = ESP.getHeapSize();
     doc["fs_total_bytes"]    = (uint32_t)totalBytes;
@@ -803,10 +902,6 @@ static void stopWiFi() {
 }
 
 void startWiFi() {
-  // Hostname bestimmen (aus AP-SSID generiert, falls leer)
-  String base = apSsidCfg.length()?apSsidCfg:makeDefaultApSsid();
-  hostName = base; hostName.replace(" ", "-"); sanitizeHostName(hostName);
-
   if (!wifiEnabled) { 
     WiFi.mode(WIFI_OFF);
     return; 
@@ -819,7 +914,7 @@ void startWiFi() {
     // DHCP erzwingen (setzt IP/GW/Subnet auf 0)
     WiFi.config((uint32_t)0U, (uint32_t)0U, (uint32_t)0U);
 
-    WiFi.setHostname(hostName.c_str());
+    WiFi.setHostname(HOST_NAME);
     WiFi.setTxPower(WIFI_POWER_8_5dBm); // Brownout-Schutz: TX Power begrenzen
     Serial.printf("STA connecting to SSID='%s' ...\n", staSsidCfg.c_str());
     WiFi.begin(staSsidCfg.c_str(), staPassCfg.c_str());
@@ -835,9 +930,9 @@ void startWiFi() {
         WiFi.localIP().toString().c_str(),
         WiFi.gatewayIP().toString().c_str(),
         WiFi.subnetMask().toString().c_str(),
-        hostName.c_str());
+        HOST_NAME);
 
-      MDNS.begin(hostName.c_str());
+      MDNS.begin(HOST_NAME);
       MDNS.addService("http", "tcp", 80);
     } else {
       Serial.println("STA connect failed. Fallback auf AP.");
@@ -884,6 +979,7 @@ static void cliHelp() {
     "group list                        : Gruppen anzeigen\n"
     "group add <id> <name>             : Gruppe anlegen (enabled=1)\n"
     "group set <id> enabled <0|1>      : Gruppe schalten\n"
+    "group set <id> inverted <0|1>     : Pattern invertieren\n"
     "group set <id> name <text>        : Namen ändern\n"
     "group del <id>                    : Gruppe löschen\n"
     "\n-- Patterns --\n"
@@ -905,7 +1001,7 @@ static long asLong(const String& s, long def=0){ char* e=nullptr; long v=strtol(
 
 static void cliStatus() {
   Serial.printf("wifi_enabled: %s, mode: %s, serverRunning: %d, host: %s\n",
-    wifiEnabled?"true":"false", wifiModeCfg.c_str(), (int)serverRunning, hostName.c_str());
+    wifiEnabled?"true":"false", wifiModeCfg.c_str(), (int)serverRunning, HOST_NAME);
   if (WiFi.getMode()==WIFI_STA && WiFi.status()==WL_CONNECTED) {
     Serial.printf("STA IP=%s GW=%s SN=%s\n",
       WiFi.localIP().toString().c_str(),
@@ -919,7 +1015,7 @@ static void cliStatus() {
 }
 
 static void cliGroupList() {
-  for (auto &g: groups) Serial.printf("id=%d name='%s' enabled=%d\n", g.id, g.name.c_str(), g.enabled);
+  for (auto &g: groups) Serial.printf("id=%d name='%s' enabled=%d inverted=%d\n", g.id, g.name.c_str(), g.enabled, g.inverted);
 }
 static void cliPatList() {
   for (size_t i=0;i<patterns.size();++i)
@@ -928,7 +1024,7 @@ static void cliPatList() {
 static void cliLightList() {
   for (size_t i=0;i<lights.size();++i) {
     auto &L = lights[i];
-    Serial.printf("[%u] pin=%u ch=%u pidx=%u zusatzpause=%d gid=%d phase=%d\n",
+    Serial.printf("[%u] pin=%d ch=%d pidx=%u zusatzpause=%d gid=%d phase=%d\n",
       (unsigned)i, L.pin, L.channel, L.patternIndex, L.extraPauseMs, L.groupId, L.phase_ms);
   }
 }
@@ -1009,6 +1105,7 @@ static void handleCliLine(const String& line) {
       int id=asLong(t[2]); String field=t[3]; field.toLowerCase(); String val=t[4];
       for (auto &g: groups) if (g.id==id) {
         if (field=="enabled") g.enabled = (asLong(val)!=0);
+        else if (field=="inverted") g.inverted = (asLong(val)!=0);
         else if (field=="name") g.name = val;
         else { Serial.println("Unknown field"); return; }
         saveConfig(); Serial.println("OK"); return;
@@ -1059,7 +1156,10 @@ static void handleCliLine(const String& line) {
     if (sub=="list") { cliLightList(); return; }
     if (sub=="add" && t.size()>=8) {
       LightCfg L;
-      L.pin=asLong(t[2]); L.channel=asLong(t[3]); L.patternIndex=asLong(t[4]);
+      L.pin=asLong(t[2], -1);
+      L.channel=asLong(t[3], -1);
+      if (!outputAvailable(L.pin, L.channel)) { Serial.println("GPIO/LEDC!"); return; }
+      L.patternIndex=asLong(t[4]);
       L.extraPauseMs=asLong(t[5]); L.groupId=asLong(t[6]); L.phase_ms=asLong(t[7]);
       lights.push_back(L); saveConfig(); cliApplyAndMaybeStartWifi(); Serial.println("OK"); return;
     }
@@ -1067,8 +1167,13 @@ static void handleCliLine(const String& line) {
       int idx=asLong(t[2],-1); String field=t[3]; field.toLowerCase(); if (idx<0||idx>=(int)lights.size()) {Serial.println("idx!"); return;}
       long val=asLong(t[4]);
       auto &L = lights[idx];
-      if (field=="pin") L.pin=val;
-      else if (field=="ch") L.channel=val;
+      if (field=="pin" || field=="ch") {
+        int pin = field=="pin" ? asLong(t[4], -1) : L.pin;
+        int channel = field=="ch" ? asLong(t[4], -1) : L.channel;
+        if (!outputAvailable(pin, channel, idx)) { Serial.println("GPIO/LEDC!"); return; }
+        L.pin=pin;
+        L.channel=channel;
+      }
       else if (field=="pidx") L.patternIndex=val;
       else if (field=="zusatzpause" || field=="extra" || field=="rest") L.extraPauseMs=val;
       else if (field=="gid") L.groupId=val;
@@ -1115,17 +1220,15 @@ static void cliPoll() {
 
 /// -------------------- Setup & Loop --------------------
 void setup() {
-  // Brownout-Detektor deaktivieren (bei instabiler Stromversorgung)
-  // ACHTUNG: Nur wenn Stromversorgung grenzwertig ist
-  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
-  
   if (GAMMA_CORRECTION) buildGammaTable();
 
   Serial.begin(115200);
   delay(200);
   setCpuFrequencyMhz(80); // Brownout-freundlich
+#if SOC_BT_SUPPORTED
   btStop();               // Bluetooth aus
   delay(100);             // Bluetooth-Stop abwarten
+#endif
 
   Serial.println("\n========================================");
   Serial.println("Blaulicht-Controller (Multi-Board)");
@@ -1171,6 +1274,8 @@ void setup() {
 void loop() {
   // WiFi-Neustart außerhalb von HTTP-Handler-Kontext
   if (wifiRestartPending) {
+    pwmTest = {};
+    updateOutputs();
     wifiRestartPending = false;
     systemReady = false;  // Player während WiFi-Restart pausieren
     Serial.println("[WiFi] Restarting WiFi/Server...");
@@ -1187,9 +1292,7 @@ void loop() {
     server.handleClient();
   }
 
-  if (systemReady) {
-    for (auto &player : players) player.update();
-  }
+  if (systemReady) updateOutputs();
 
   cliPoll();
 }

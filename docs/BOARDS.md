@@ -16,15 +16,15 @@ Dieses Projekt unterstützt verschiedene ESP32-Boards mit unterschiedlichen Pin-
 
 ### ESP32-C3 DevKit M1
 - **Environment:** `esp32-c3-devkitm-1`
-- **Vorkonfigurierte Ausgänge:** 8 LEDs
-- **Max. gleichzeitige PWM-Kanaele:** 8
+- **Vorkonfigurierte Ausgänge:** 6 LEDs
+- **Max. gleichzeitige PWM-Kanäle:** 6
 - **Pins:** GPIO 2, 3, 4, 5, 6, 7, 8, 9
 - **Reset Pin:** GPIO 10
 - **Hinweis:** GPIO 0,1 für USB reserviert
 
 ### ESP32-C3 Super Mini
 - **Environment:** `esp32c3-super-mini`
-- **Vorkonfigurierte Ausgänge:** 8 LEDs
+- **Vorkonfigurierte Ausgänge:** 6 LEDs
 - **Max. gleichzeitige PWM-Kanaele:** 8
 - **Pins:** GPIO 2, 3, 4, 5, 6, 7, 8, 9
 - **Reset Pin:** GPIO 10
@@ -32,8 +32,8 @@ Dieses Projekt unterstützt verschiedene ESP32-Boards mit unterschiedlichen Pin-
 
 ### WiFiduino32 C3
 - **Environment:** `wifiduino32c3`
-- **Vorkonfigurierte Ausgänge:** 8 LEDs
-- **Hinweis:** 10 Pins sind hinterlegt, aber der ESP32-C3 stellt gleichzeitig nur 8 LEDC-PWM-Kanaele bereit.
+- **Vorkonfigurierte Ausgänge:** 6 LEDs
+- **Hinweis:** Von den zehn hinterlegten Pins kann der ESP32-C3 sechs gleichzeitig über LEDC ansteuern.
 - **Pins:** GPIO 2, 3, 4, 5, 6, 7, 8, 9, 10, 18
 - **Reset Pin:** GPIO 19
 
@@ -108,19 +108,8 @@ Reset Pin:     GPIO 34
 
 ```ini
 [env:mein-board]
-platform = espressif32
 board = esp32dev  ; oder passende Board-ID
-framework = arduino
-monitor_speed = 115200
-board_build.filesystem = littlefs
-
-lib_deps = ${common.lib_deps}
-
-build_flags =
-  ${common.base_flags}
-  -DBOARD_MEIN_BOARD  ; <-- Wichtig!
-
-lib_ldf_mode = deep+
+build_flags = ${env.build_flags} -DBOARD_MEIN_BOARD
 ```
 
 ### Schritt 3: Kompilieren
