@@ -151,18 +151,51 @@ Man sieht, was man tippt (Echo-Funktion ist aktiv).
 
 ## Weboberfläche (GUI)
 
-Die **Web-UI** wird aus dem Flash geladen (`LittleFS`).  
+Die Firmware liefert die komprimierte Weboberfläche direkt aus dem Programm-Flash.
+`scripts/embed_ui.py` kombiniert `data/index.html`, `data/style.css` und `data/app.js`
+beim Build. LittleFS enthält die Gerätekonfiguration und ihre Sicherung.
 - Im AP-Modus erreichbar unter: `http://192.168.4.1`  
   (Captive Portal öffnet die Seite oft automatisch)  
 - Im STA-Modus unter `http://blaulicht.local` oder über die vergebene DHCP-IP
 
 ### Funktionen:
 - WLAN konfigurieren (AP oder STA)  
-- Patterns anlegen, bearbeiten, löschen  
+- Patterns mit grafischer Vorschau bearbeiten, duplizieren und Schritte per Drag-and-drop oder Pfeiltasten sortieren
 - Gruppen verwalten und schalten  
 - Ausgänge (Lights) hinzufügen, ändern, löschen  
 
-Die Oberfläche ist **responsive** (Bootstrap-Layout) → funktioniert gut auf Handy, Tablet und PC.  
+Die Oberfläche zeigt ungespeicherte Änderungen der Lichtkonfiguration an.
+**Speichern & anwenden** übernimmt gemeinsam Muster, Gruppen und Ausgänge.
+Der Schalter einer gespeicherten Gruppe wirkt sofort und verändert keine anderen Entwürfe.
+
+### Konfiguration und Migration
+
+- Beim Laden alter Konfigurationen ordnet die Firmware jedem Pattern eine ID zu.
+  Version 2 speichert diese ID am Ausgang als `patternId`. Der bisherige
+  `patternIndex` bleibt für die serielle Konsole und ältere Daten erhalten.
+- Vor dem Löschen eines verwendeten Patterns oder einer Gruppe müssen die zugehörigen
+  Ausgänge neu zugeordnet werden. XML-Importe ordnen verwendete Muster über eindeutige Namen zu.
+- Die Firmware prüft zuerst `/config.tmp`, bevor sie die letzte gültige
+  `/config.json` nach `/config.bak` verschiebt. Unveränderte Daten werden nicht erneut
+  geschrieben. Bei einer fehlerhaften Hauptdatei liest der Controller die Sicherung.
+- Die JSON-Sicherung enthält keine WLAN-Passwörter. Beim Wiederherstellen auf demselben
+  Gerät bleiben vorhandene Passwörter erhalten. Beim Gerätewechsel neu eingeben.
+  Ältere Backups können Zugangsdaten enthalten und sollten vertraulich behandelt werden.
+- Im WLAN-Formular behalten leere Eingabefelder gespeicherte Passwörter bei.
+  Zum Löschen die entsprechende Option auswählen. **Speichern** übernimmt die Daten
+  für den nächsten Start. **WLAN speichern und neu starten** verbindet sofort neu.
+
+### Laufzeit
+
+Ein eigener FreeRTOS-Task bedient die PWM-Ausgänge. Der zeitliche Verlauf wird aus
+der verstrichenen Zeit berechnet. Deaktivierte Gruppen pausieren, während die übrigen
+Gruppen ihre Phase behalten. Der WLAN-Client versucht im Hintergrund, sich zu verbinden.
+Nach 15 Sekunden ohne Verbindung öffnet das Gerät einen temporären Access Point.
+Alle 30 Sekunden versucht es die Verbindung erneut. Bei Erfolg schließt es den
+temporären Access Point. Der gespeicherte Modus bleibt dabei unverändert.
+
+Der Webserver besitzt keine Benutzeranmeldung. Das Gerät gehört in ein
+vertrauenswürdiges Netz. Auch für den Fallback-AP sollte ein Passwort gesetzt werden.
 
 ---
 
@@ -179,25 +212,39 @@ Siehe [Espressifs Migrationsanleitung](https://docs.espressif.com/projects/ardui
 und [LEDC-Referenz](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/ledc.html).
 
 **Bei einem Update zuerst die Konfiguration über die Weboberfläche sichern.**
-`uploadfs` ersetzt das gesamte LittleFS einschließlich `/config.json`. Nach einem
-Dateisystem-Update das Backup wiederherstellen. Ein reines Firmware-Update mit
-unveränderter Partitionierung lässt das Dateisystem bestehen.
+Für ein Update bei unveränderter Partitionierung genügt **Upload**.
+Das bisherige `uploadfs` überschreibt die Benutzereinstellungen und ist für die
+Weboberfläche nicht mehr erforderlich.
 
 Den PWM-Test kannst du auf dem Entwicklungsrechner ohne Board ausführen.
 Er simuliert die LEDC-Aufrufe und prüft unter anderem die Zuordnung von GPIO 23
 zu Kanal 0 und die Freigabe vor einem Pinwechsel.
 
 ```bash
-g++ -std=c++17 tests/pwm_output.cpp -o pwm-test && ./pwm-test
+# Nach pio run -e devkit-v1
+for test in pwm_output pattern_clock config_validation config_store; do
+  g++ -std=c++17 -Itests/fakes -I.pio/libdeps/devkit-v1/ArduinoJson/src \
+    tests/$test.cpp -o .pio/$test && .pio/$test || exit 1
+done
+
+# Optional ein lokales JSON mit den Schlüsseln patterns, groups, lights prüfen
+# .pio/config_validation ./blinklicht.json
+
+# Testseite mit simuliertem ESP32 erzeugen
+node tests/ui.cjs
 ```
+
+Die erzeugte Datei `.pio/ui-test.html` lokal im Browser öffnen.
+Bei Erfolg enthält das `body`-Element das Attribut `data-result="PASS"`.
+Die Kompilierdatenbank für den Editor lässt sich mit `pio run -e devkit-v1 -t compiledb`
+lokal erzeugen.
 
 ### Installation
 
 1. Projekt in **VS Code / PlatformIO** öffnen  
 2. **Build** → Firmware kompilieren  
 3. **Upload** → ESP32 flashen  
-4. **Upload Filesystem Image** → Weboberfläche (index.html) ins LittleFS laden  
-5. Serielle Konsole (115200 Baud) starten → Logausgaben prüfen  
+4. Serielle Konsole mit 115200 Baud starten und die Ausgaben prüfen.
 
 ### CLI-Beispiele
 
@@ -208,8 +255,6 @@ $HOME/.platformio/penv/bin/pio run -e devkit-v1
 # Firmware hochladen
 $HOME/.platformio/penv/bin/pio run -e devkit-v1 -t upload
 
-# LittleFS-Image hochladen
-$HOME/.platformio/penv/bin/pio run -e devkit-v1 -t uploadfs
 ```
 
 ### Upload-Port / udev-Hinweise unter Linux
@@ -243,7 +288,6 @@ Und gib den Upload-Port dann explizit an:
 
 ```bash
 $HOME/.platformio/penv/bin/pio run -e devkit-v1 -t upload --upload-port /dev/ttyUSB0
-$HOME/.platformio/penv/bin/pio run -e devkit-v1 -t uploadfs --upload-port /dev/ttyUSB0
 ```
 
 Wenn du unter Linux häufiger Upload-Probleme oder Zugriffsfehler auf serielle Geräte hast, installiere die PlatformIO-`udev`-Regeln:
