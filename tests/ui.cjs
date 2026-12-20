@@ -15,7 +15,7 @@ window.fetch=async (url,options={})=>{
   calls.push({url,options});
   let data = url==="/api/config" ? config :
     url==="/api/sysinfo" ? {wifi_runtime:"sta",output_pins:[18,19],max_ledc_channels:6} :
-    url==="/api/pwm" ? {...(options.body?JSON.parse(options.body):{mode:"stop"}),remaining_ms:30000,outputs:[{pin:18,level:128}]} : {};
+    url==="/api/pwm" ? {...(options.body?JSON.parse(options.body):{mode:"stop"}),remaining_ms:30000,outputs:[{pin:18,level:255,brightness:0,activeLow:true,duty:256}]} : {};
   return {ok:true,json:async()=>structuredClone(data)};
 };
 window.confirm=()=>true;
@@ -28,11 +28,35 @@ const checks = `
   const check=(v,name)=>{if(!v)throw Error(name)};
   check(calls.length===2,"initial requests");
   check(document.querySelectorAll("#pat-list canvas").length===3,"preview");
+  check(cycleSummary({steps:[{duration_ms:0,level:255}]}).includes("kein zeitlicher Wechsel"),"constant pattern");
   openPatternModal(0);
   const editor = document.querySelector("#entity-modal-body");
+  const duration = () => editor.querySelector("output").textContent;
+  const editNumber = (input, value) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+  };
+  check(duration().includes("30 ms"),"initial pattern duration");
   editor.querySelector(".section-header button").click();
+  check(duration().includes("130 ms"),"added dark step");
+  editNumber(editor.querySelector(".tbl-row input"),40);
+  check(duration().includes("140 ms"),"edited step duration");
   editor.querySelector(".step-actions button:nth-child(2)").click();
   check(editor.querySelector(".tbl-row input").value==="100","move step");
+  closeEntityModal();
+  state.patterns[1].steps.push({duration_ms:200,level:0,fade:false});
+  openLightModal(0);
+  check(duration().includes("30 ms"),"inactive extra pause");
+  const select = editor.querySelectorAll("select")[2];
+  select.value="1";
+  select.dispatchEvent(new Event("change"));
+  check(duration().includes("230 ms"),"changed pattern");
+  const [pause,phase] = editor.querySelectorAll("input[type=number]");
+  editNumber(pause,50);
+  editNumber(phase,100);
+  check(duration().includes("280 ms") && duration().includes("50 ms Zusatzpause"),"pause without phase");
+  editNumber(pause,65535);
+  check(duration().includes("65565 ms") && duration().includes("begrenzt"),"last step limit");
   closeEntityModal();
   check(!removePattern(2),"in use");
   check(removePattern(1),"unused");
@@ -58,6 +82,7 @@ const checks = `
   document.querySelector("[data-tab=pwm]").click();
   await tick();
   check(pwmPin.options.length===1,"PWM pins");
+  check($("#pwm-readings").textContent.includes("HIGH 256/256") && $("#pwm-readings progress").value===0,"Active Low off");
   pwmLevel.value="32";pwmLevel.oninput();
   $("#pwm-invert").checked=true;
   for(const id of ["set","fade","off","on","stop"]){$("#pwm-"+id).click();await tick();}

@@ -98,11 +98,29 @@ function confirmDelete(label) {
   return window.confirm(`Soll ${label} wirklich gelöscht werden?`);
 }
 
+function patternDurationMs(steps, extraPauseMs = 0) {
+  // Wie PatternClock::reset verlängert nur die Zusatzpause den letzten Schritt.
+  return steps.reduce((total, step, index) => {
+    const pause = index === steps.length - 1 ? Math.max(0, extraPauseMs) : 0;
+    return total + Math.min(65535, Math.max(0, Number(step.duration_ms || 0)) + pause);
+  }, 0);
+}
+
+function cycleSummary(pattern, extraPauseMs = 0) {
+  if (!pattern) return "Kein Pattern ausgewählt";
+  const base = patternDurationMs(pattern.steps);
+  const total = patternDurationMs(pattern.steps, extraPauseMs);
+  if (!total) return "Gesamtdauer 0 ms · kein zeitlicher Wechsel";
+  const detail = extraPauseMs > 0
+    ? ` (${base} ms Pattern + ${total - base} ms Zusatzpause${total - base < extraPauseMs ? ", begrenzt" : ""})`
+    : " inkl. Pausen";
+  return `Gesamtdauer ${total} ms${detail}`;
+}
+
 function patternSummary(pattern) {
   const steps = Array.isArray(pattern.steps) ? pattern.steps : [];
   if (!steps.length) return "Noch keine Schritte";
-  const total = steps.reduce((sum, step) => sum + Number(step.duration_ms || 0), 0);
-  return `${steps.length} Schritt(e), Gesamtdauer ${total} ms`;
+  return `${steps.length} ${steps.length === 1 ? "Schritt" : "Schritte"} · ${cycleSummary(pattern)}`;
 }
 
 function formatOutputCount(count) {
@@ -715,7 +733,7 @@ function patternPreview(steps) {
   canvas.width = 800;
   canvas.height = 104;
   canvas.style.cssText = "width:100%;height:64px;background:#0e1116;border-radius:8px;margin:6px 0";
-  const total = steps.reduce((sum, step) => sum + Math.max(0, step.duration_ms), 0);
+  const total = patternDurationMs(steps);
   canvas.setAttribute("aria-label", "Helligkeitsverlauf über " + total + " ms");
   canvas.setAttribute("role", "img");
   const ctx = canvas.getContext("2d");
@@ -766,8 +784,12 @@ function openPatternModal(index = -1) {
   stepsHead.appendChild(addStep);
   stepsWrap.appendChild(stepsHead);
   const chart = el("div");
-  stepsWrap.appendChild(chart);
-  const refreshChart = () => chart.replaceChildren(patternPreview(working.steps));
+  const duration = el("output", "hl");
+  stepsWrap.append(duration, chart);
+  const refreshChart = () => {
+    duration.textContent = cycleSummary(working);
+    chart.replaceChildren(patternPreview(working.steps));
+  };
 
   const table = el("div", "tbl");
   const head = el("div", "tbl-head tbl-steps");
@@ -938,8 +960,20 @@ function openLightModal(index = -1) {
   })), working.groupId);
   const phaseInput = el("input"); phaseInput.type = "number"; phaseInput.value = working.phase_ms;
 
-  patternSelect.addEventListener("change", () => working.patternIndex = Number(patternSelect.value || 0));
-  extraPauseInput.addEventListener("input", () => working.extraPauseMs = Number(extraPauseInput.value || -1));
+  const duration = el("output", "hl");
+  duration.style.gridColumn = "1 / -1";
+  const refreshDuration = () => {
+    duration.textContent = cycleSummary(state.patterns[working.patternIndex], working.extraPauseMs);
+  };
+  patternSelect.addEventListener("change", () => {
+    working.patternIndex = Number(patternSelect.value || 0);
+    refreshDuration();
+  });
+  extraPauseInput.addEventListener("input", () => {
+    working.extraPauseMs = Number(extraPauseInput.value || -1);
+    refreshDuration();
+  });
+  refreshDuration();
   groupInput.addEventListener("change", () => working.groupId = Number(groupInput.value || 0));
   phaseInput.addEventListener("input", () => working.phase_ms = Number(phaseInput.value || 0));
 
@@ -948,6 +982,7 @@ function openLightModal(index = -1) {
     createField("LEDC-Kanal", chInput),
     createField("Pattern", patternSelect),
     createField("Zusatzpause ms (-1=aus)", extraPauseInput),
+    duration,
     createField("Gruppe", groupInput),
     createField("Phase ms", phaseInput)
   );
@@ -1193,7 +1228,8 @@ function renderLights() {
     if (!outputPins.includes(light.pin)) {
       body.appendChild(el("strong", "", "Inaktiv – bitte einen gültigen Ausgang wählen"));
     }
-    body.appendChild(el("div", "entity-copy", `${patternName}, Phase ${light.phase_ms} ms, Zusatzpause ${light.extraPauseMs} ms`));
+    body.appendChild(el("div", "entity-copy", `${patternName}, Phase ${light.phase_ms} ms`));
+    body.appendChild(el("div", "entity-copy", cycleSummary(state.patterns[light.patternIndex], light.extraPauseMs)));
     const groupChip = el("div", "group-chip", groupLabel);
     groupChip.style.borderColor = accent.border;
     groupChip.style.background = accent.bgSoft;
@@ -1361,7 +1397,7 @@ function renderPwm(data) {
     ? `GPIO ${data.pin} · ${data.mode === "fade" ? "Fade" : "Testwert"}${data.inverted ? " · invertiert" : ""} · noch ${Math.ceil(data.remaining_ms / 1000)} s`
     : pins.length ? "Kein Test aktiv" : "Keine PWM-Ausgänge eingerichtet";
   const readings = $("#pwm-readings");
-  readings.replaceChildren(...data.outputs.map(({pin, level, brightness, activeLow}) => {
+  readings.replaceChildren(...data.outputs.map(({pin, level, brightness, activeLow, duty}) => {
     const row = el("div", "pwm-reading" + (pin === data.pin ? " hl" : ""));
     const bar = el("progress");
     bar.max = 255;
@@ -1369,6 +1405,7 @@ function renderPwm(data) {
     bar.setAttribute("aria-label", "Helligkeit GPIO " + pin);
     const label = el("span", "", "GPIO " + pin);
     if (activeLow) label.append(el("div", "note", "Active Low"));
+    if (duty != null) label.append(el("div", "note", "HIGH " + duty + "/256"));
     row.append(label, bar, el("strong", "", level));
     return row;
   }));

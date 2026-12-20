@@ -4,6 +4,14 @@ constexpr uint8_t patternLevel(uint8_t level, bool inverted) {
   return inverted ? 255 - level : level;
 }
 
+// Arduino-ESP32 4 übernimmt den Tastgrad in Zählschritten. 255/256
+// lässt bei Active Low noch einen kurzen Einschaltimpuls pro Periode.
+static_assert(LEDC_RES_BITS == 8, "PWM mapping requires 8-bit resolution");
+constexpr uint32_t PWM_FULL_DUTY = 1U << LEDC_RES_BITS;
+constexpr uint32_t pwmDuty(uint8_t level) {
+  return level == 255 ? PWM_FULL_DUTY : level;
+}
+
 // Temporärer Test eines einzigen GPIO. Unsigned-Differenz übersteht millis()-Überlauf.
 struct PwmTest {
   static constexpr uint32_t duration = 30000;
@@ -49,7 +57,7 @@ public:
     if (gpio < 0) return false;
     const uint8_t level = patternLevel(brightness, lowActive);
     if (level == lastLevel) return true;
-    if (!ledcWrite(gpio, level)) return false;
+    if (!ledcWrite(gpio, pwmDuty(level))) return false;
     lastLevel = level;
     return true;
   }

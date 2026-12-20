@@ -50,6 +50,7 @@ int main() {
     auto input = static_cast<uint8_t>(level);
     assert(patternLevel(input, false) == level);
     assert(patternLevel(input, true) == 255 - level);
+    assert(pwmDuty(input) == (level == 255 ? 256U : uint32_t(level)));
   }
   PwmOutput output;
   assert(!output.attach(-1, 0));
@@ -67,7 +68,7 @@ int main() {
   assert(output.write(100));
   assert(output.detach());
   assert(!output.write(255));
-  assert((calls == std::vector<int>{1,23,0, 2,23,0, 2,23,255, 2,23,100, 2,23,0, 3,23}));
+  assert((calls == std::vector<int>{1,23,0, 2,23,0, 2,23,256, 2,23,100, 2,23,0, 3,23}));
 
   calls.clear();
   assert(output.attach(17, 15));
@@ -82,15 +83,15 @@ int main() {
   PatternClock clock;
   clock.reset({{30,255,false},{100,0,false}}, -1, 0, 0);
   assert(output.attach(18, 3, true));
-  assert(calls.back() == 255);
+  assert(calls.back() == 256);
   assert(output.write(clock.sample(0, true)) && calls.back() == 0);
-  assert(output.write(clock.sample(10, false)) && calls.back() == 255);
+  assert(output.write(clock.sample(10, false)) && calls.back() == 256);
   assert(output.write(clock.sample(20, true)) && calls.back() == 0);
-  assert(output.write(clock.sample(40, true)) && calls.back() == 255);
+  assert(output.write(clock.sample(40, true)) && calls.back() == 256);
   assert(output.write(64) && calls.back() == 191);
   output.setActiveLow(false);
   assert(output.write(64) && calls.back() == 64);
   output.setActiveLow(true);
   assert(output.detach());
-  assert(calls[calls.size()-3] == 255);
+  assert(calls[calls.size()-3] == 256);
 }

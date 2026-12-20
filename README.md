@@ -94,9 +94,43 @@ Beispiel für ein Doppelblitz-Pattern:
 {250, 0,  false},  // Pause
 ```
 
-- Der **letzte Schritt ist die Pause**, bevor das Muster neu startet.  
-- Pro Ausgang kann das Pattern individuell gewählt werden.  
-- Jeder Ausgang kann zusätzlich eine **Zusatzpause** bekommen, die auf den letzten Schritt des Patterns aufaddiert wird.  
+### Gesamtdauer und Zusatzpause
+
+Im Pattern-Editor zeigt **Gesamtdauer** die Summe aller Schritte einschließlich
+Pausen und Überblendungen. Das Beispiel oben dauert 490 ms. Bei einer Summe von
+0 ms bleibt die Helligkeit des letzten Schritts konstant.
+
+Im Ausgangs-Editor kommt die **Zusatzpause** des jeweiligen Ausgangs hinzu.
+Mit 100 ms Zusatzpause dauert das Beispiel 590 ms. Beide Editoren aktualisieren
+die Dauer beim Bearbeiten. Auch die Listen zeigen die jeweilige Gesamtdauer.
+
+- Die Zusatzpause verlängert den letzten Schritt auf höchstens 65 535 ms.
+  Für eine Dunkelpause muss dieser Schritt Level 0 und Fade aus haben.
+  Bei `-1` oder `0` bleibt die Schrittdauer unverändert.
+- Die **Phase** verschiebt den Startpunkt innerhalb des Zyklus und ändert seine Länge nicht.
+
+### Beispielmuster importieren
+
+[demo-patterns.xml](docs/demo-patterns.xml) enthält elf Muster ohne GPIO-Zuordnungen
+oder WLAN-Daten. Die folgenden fünf Blitzfolgen sind Annäherungen für die Demo.
+
+| Pattern | Ablauf in Millisekunden | Zyklus |
+|---|---|---:|
+| DBS 4000 - Dreifachblitz | 30, 30 und 50 an, dazwischen je 40 aus, danach 210 aus | 400 ms |
+| Movia SL LED | 100, 25 und 25 an, dazwischen je 40 aus, danach 220 aus | 450 ms |
+| Sputnik Nano SL | Viermal 30 an, dazwischen je 30 aus, danach 230 aus | 440 ms |
+| Polis VW - Blitz | Dreimal 50 an, dazwischen je 50 aus, danach 350 aus | 600 ms |
+| Polis VW - Blinken | 300 aus, 250 an, 50 aus | 600 ms |
+
+**Der XML-Import ersetzt die gesamte Pattern-Liste.** Sichere eigene Muster zuerst
+mit **XML exportieren**. Wähle dann **XML importieren** und die Beispieldatei.
+Jedes bereits verwendete Muster muss in der Datei unter demselben Namen genau einmal
+vorkommen. Prüfe die Zuordnungen vor **Speichern & anwenden**.
+
+Für das **Polis-Paar** beide Muster zwei Ausgängen derselben Gruppe zuweisen,
+jeweils Phase `0` und Zusatzpause `-1` einstellen und gemeinsam speichern.
+Die erste Seite blitzt dreimal. Während ihrer Pause leuchtet die zweite Seite
+von 300 bis 550 ms. Zwischen den Seiten bleiben jeweils 50 ms dunkel.
 
 ### PWM-Diagnose
 
@@ -109,7 +143,11 @@ kann so kurzzeitig leuchten.
 Der ESP32 testet jeweils einen Pin. Das normale Pattern läuft im Hintergrund weiter.
 **Test beenden**, ein Wechsel zu einem anderen Testausgang oder der Ablauf von
 30 Sekunden geben den Ausgang wieder frei. Die Konfiguration bleibt unverändert.
-Die Anzeige liest die LEDC-Werte in Stichproben aus. Sie misst weder die Spannung
+Die Anzeige liest die LEDC-Werte in Stichproben aus. Bei Active Low muss im
+ausgeschalteten Zustand **HIGH 256/256** erscheinen. In `/api/pwm` enthält
+`duty` die HIGH-Takte (0–256), `level` den auf 255 begrenzten elektrischen
+Wert und `brightness` die berechnete Helligkeit (0–255). Bei 255 von 256
+Takten bliebe pro Periode ein kurzer Einschaltimpuls. Die Anzeige misst weder die Spannung
 am Pin noch die Helligkeit der LED.
 
 ### Gruppen
@@ -118,7 +156,7 @@ am Pin noch die Helligkeit der LED.
   Mit **Übernehmen** und anschließend **Speichern & anwenden** wird die Einstellung auf dem Gerät gespeichert.
 - **Ja** ist die elektrische Einstellung **Active Low** für gemeinsam versorgte LEDs mit geschalteter Minusleitung.
   Erst am GPIO wird die Helligkeit mit `255 - Wert` umgerechnet. Aus, Pausen mit Level 0 und deaktivierte
-  Gruppen ergeben HIGH (255), volle Helligkeit ergibt LOW (0). Bei **Nein** gilt Active High.
+  Gruppen ergeben durchgehend HIGH (256/256), volle Helligkeit ergibt LOW (0/256). Bei **Nein** gilt Active High.
   Die Pattern selbst verwenden immer 0 für aus und 255 für an. Bereits umgekehrt angelegte
   Pattern vor der Umstellung normalisieren. Die Einstellung gilt ab Einrichtung des PWM-Ausgangs.
 - Mehrere Ausgänge können zu **Gruppen** zusammengefasst werden.  
@@ -241,7 +279,9 @@ Bei Erfolg enthält das `body`-Element das Attribut `data-result="PASS"`.
 
 Nach dem Upload prüft `python tests/device_smoke.py` die Weboberfläche, die API und
 die eingerichteten PWM-Ausgänge über `http://blaulicht.local`. Der Test liest nur
-Daten. Mit `--url http://<Geräte-IP>` lässt sich ein anderes Ziel angeben.
+Daten. Bei deaktivierten Gruppen prüft er zusätzlich den Rohwert `duty`,
+sofern der jeweilige Ausgang nicht gerade im Diagnosetest ist.
+Mit `--url http://<Geräte-IP>` lässt sich ein anderes Ziel angeben.
 Optional vergleicht er den Stand mit einer Sicherung und der lokalen Firmware.
 
 ```bash

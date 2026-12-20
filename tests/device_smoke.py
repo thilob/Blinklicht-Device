@@ -32,7 +32,16 @@ def main():
         check(cfg["patterns"][light["patternIndex"]]["id"] == light["patternId"], "Pattern assignment mismatch")
     pins = sorted(light["pin"] for light in cfg["lights"])
     check(info["attached_outputs"] == info["num_lights"] == len(pins), "PWM setup incomplete")
-    check(sorted(o["pin"] for o in json.loads(get("/api/pwm"))["outputs"]) == pins, "PWM pin mismatch")
+    pwm = json.loads(get("/api/pwm"))
+    check(sorted(o["pin"] for o in pwm["outputs"]) == pins, "PWM pin mismatch")
+    groups = {g["id"]: g for g in cfg["groups"]}
+    outputs = {o["pin"]: o for o in pwm["outputs"]}
+    for light in cfg["lights"]:
+        group = groups.get(light["groupId"])
+        pin = light["pin"]
+        if group and not group["enabled"] and pin != pwm["pin"]:
+            expected = (1 << info["ledc_res_bits"]) if group["inverted"] else 0
+            check(outputs[pin].get("duty") == expected, f"GPIO {pin} has residual PWM while off")
     print("PWM GPIOs:", pins, "RSSI:", info.get("rssi"))
     if args.backup:
         original = json.loads(args.backup.read_text(encoding="utf-8-sig"))

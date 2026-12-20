@@ -627,8 +627,9 @@ static void handlePwmTest() {
   for (const auto &player : players) {
     JsonObject row = outputs.add<JsonObject>();
     row["pin"] = player.gpio;
-    // Arduino-ESP32 setzt bei 100 % den Hardware-Zähler auf 256.
-    const auto level = uint8_t(min<uint32_t>(255, ledcRead(player.gpio)));
+    const uint32_t duty = ledcRead(player.gpio);
+    row["duty"] = duty;
+    const auto level = uint8_t(min<uint32_t>(255, duty));
     row["level"] = level;
     row["activeLow"] = player.output.activeLow();
     row["brightness"] = patternLevel(level, player.output.activeLow());

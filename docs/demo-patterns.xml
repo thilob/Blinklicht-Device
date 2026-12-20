@@ -1,0 +1,77 @@
+<?xml version='1.0' encoding='utf-8'?>
+<patterns>
+  <pattern name="Pat0-Blaulicht_Dreifachblitz">
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="30" level="0" fade="false" />
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="30" level="0" fade="false" />
+    <step duration_ms="150" level="255" fade="false" />
+    <step duration_ms="30" level="0" fade="true" />
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="0" level="0" fade="false" />
+    <step duration_ms="250" level="0" fade="false" />
+  </pattern>
+  <pattern name="Pat1-DoppelStrobeWeich">
+    <step duration_ms="60" level="255" fade="true" />
+    <step duration_ms="40" level="0" fade="true" />
+    <step duration_ms="60" level="255" fade="true" />
+    <step duration_ms="40" level="0" fade="true" />
+    <step duration_ms="180" level="0" fade="false" />
+  </pattern>
+  <pattern name="Drehspiegel">
+    <step duration_ms="120" level="255" fade="true" />
+    <step duration_ms="500" level="0" fade="false" />
+  </pattern>
+  <pattern name="Xenonblitzer einfach">
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="300" level="0" fade="false" />
+  </pattern>
+  <pattern name="Xenonblitz doppelt">
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="100" level="0" fade="false" />
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="300" level="0" fade="false" />
+  </pattern>
+  <pattern name="dauernd">
+    <step duration_ms="0" level="255" fade="false" />
+  </pattern>
+  <pattern name="DBS 4000 - Dreifachblitz">
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="40" level="0" fade="false" />
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="40" level="0" fade="false" />
+    <step duration_ms="50" level="255" fade="false" />
+    <step duration_ms="210" level="0" fade="false" />
+  </pattern>
+  <pattern name="Movia SL LED">
+    <step duration_ms="100" level="255" fade="false" />
+    <step duration_ms="40" level="0" fade="false" />
+    <step duration_ms="25" level="255" fade="false" />
+    <step duration_ms="40" level="0" fade="false" />
+    <step duration_ms="25" level="255" fade="false" />
+    <step duration_ms="220" level="0" fade="false" />
+  </pattern>
+  <pattern name="Sputnik Nano SL">
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="30" level="0" fade="false" />
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="30" level="0" fade="false" />
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="30" level="0" fade="false" />
+    <step duration_ms="30" level="255" fade="false" />
+    <step duration_ms="230" level="0" fade="false" />
+  </pattern>
+  <pattern name="Polis VW - Blitz">
+    <step duration_ms="50" level="255" fade="false" />
+    <step duration_ms="50" level="0" fade="false" />
+    <step duration_ms="50" level="255" fade="false" />
+    <step duration_ms="50" level="0" fade="false" />
+    <step duration_ms="50" level="255" fade="false" />
+    <step duration_ms="350" level="0" fade="false" />
+  </pattern>
+  <pattern name="Polis VW - Blinken">
+    <step duration_ms="300" level="0" fade="false" />
+    <step duration_ms="250" level="255" fade="false" />
+    <step duration_ms="50" level="0" fade="false" />
+  </pattern>
+</patterns>
