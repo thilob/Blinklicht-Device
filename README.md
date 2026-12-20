@@ -236,6 +236,16 @@ node tests/ui.cjs
 
 Die erzeugte Datei `.pio/ui-test.html` lokal im Browser öffnen.
 Bei Erfolg enthält das `body`-Element das Attribut `data-result="PASS"`.
+
+Nach dem Upload prüft `python tests/device_smoke.py` die Weboberfläche, die API und
+die eingerichteten PWM-Ausgänge über `http://blaulicht.local`. Der Test liest nur
+Daten. Mit `--url http://<Geräte-IP>` lässt sich ein anderes Ziel angeben.
+Optional vergleicht er den Stand mit einer Sicherung und der lokalen Firmware.
+
+```bash
+python tests/device_smoke.py --backup blinklicht.json --firmware .pio/build/devkit-v1/firmware.bin
+```
+
 Die Kompilierdatenbank für den Editor lässt sich mit `pio run -e devkit-v1 -t compiledb`
 lokal erzeugen.
 
