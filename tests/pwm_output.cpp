@@ -26,6 +26,7 @@ bool ledcDetach(int pin) {
 }
 
 #include "../src/pwm_output.h"
+#include "../src/pattern_clock.h"
 
 int main() {
   PwmTest test;
@@ -76,4 +77,20 @@ int main() {
   assert(output.write(128));
   assert(output.detach());
   assert((calls == std::vector<int>{1,17,15, 2,17,0, 2,17,128, 2,17,128, 2,17,0, 3,17}));
+
+  calls.clear();
+  PatternClock clock;
+  clock.reset({{30,255,false},{100,0,false}}, -1, 0, 0);
+  assert(output.attach(18, 3, true));
+  assert(calls.back() == 255);
+  assert(output.write(clock.sample(0, true)) && calls.back() == 0);
+  assert(output.write(clock.sample(10, false)) && calls.back() == 255);
+  assert(output.write(clock.sample(20, true)) && calls.back() == 0);
+  assert(output.write(clock.sample(40, true)) && calls.back() == 255);
+  assert(output.write(64) && calls.back() == 191);
+  output.setActiveLow(false);
+  assert(output.write(64) && calls.back() == 64);
+  output.setActiveLow(true);
+  assert(output.detach());
+  assert(calls[calls.size()-3] == 255);
 }

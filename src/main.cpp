@@ -136,7 +136,7 @@ static PwmTest pwmTest;
 // diese Kopien zu. Dateizugriffe und Netzwerkoperationen halten kein PWM-Lock.
 struct PatternPlayer {
   int gpio, channel;
-  bool enabled = false, inverted = false;
+  bool enabled = false;
   PatternClock clock;
   PwmOutput output;
 };
@@ -147,7 +147,7 @@ static bool pwmTaskRunning = false;
 static void tickLocked(uint32_t now) {
   if (!pwmTest.remaining(now)) pwmTest = {};
   for (auto &p : players) {
-    auto duty = p.clock.sample(now, p.enabled, p.inverted);
+    auto duty = p.clock.sample(now, p.enabled);
     p.output.write(pwmTest.pin == p.gpio ? pwmTest.value(now) : applyGamma(duty));
   }
 }
@@ -177,6 +177,8 @@ static void applyHardware() {
   bool used[MAX_LEDC_CHANNELS] = {};
   for (const auto &l : lights) {
     if (!isOutputPin(l.pin) || l.channel < 0 || l.channel >= MAX_LEDC_CHANNELS || used[l.channel]) continue;
+    const auto *group = findGroup(l.groupId);
+    const bool activeLow = group && group->inverted;
     auto it = std::find_if(players.begin(), players.end(), [&](const auto &p) {
       return p.gpio == l.pin && p.channel == l.channel;
     });
@@ -185,7 +187,7 @@ static void applyHardware() {
       auto &p = players.back();
       p.gpio = l.pin;
       p.channel = l.channel;
-      if (!p.output.attach(p.gpio, p.channel)) {
+      if (!p.output.attach(p.gpio, p.channel, activeLow)) {
         Serial.printf("LEDC: GPIO %d, Kanal %d inaktiv\n", l.pin, l.channel);
         players.pop_back();
         continue;
@@ -193,9 +195,8 @@ static void applyHardware() {
       it = players.end() - 1;
     }
     used[l.channel] = true;
-    const auto *group = findGroup(l.groupId);
     it->enabled = group && group->enabled;
-    it->inverted = group && group->inverted;
+    it->output.setActiveLow(activeLow);
     if (size_t(l.patternIndex) < patterns.size())
       it->clock.reset(patterns[l.patternIndex].steps, l.extraPauseMs, l.phase_ms, now);
     else it->clock.reset({}, 0, 0, now);
@@ -209,7 +210,7 @@ static void updateGroup(const GroupCfg &group) {
     if (l.groupId != group.id) continue;
     for (auto &p : players) if (p.gpio == l.pin) {
       p.enabled = group.enabled;
-      p.inverted = group.inverted;
+      p.output.setActiveLow(group.inverted);
       if (pwmTest.pin == p.gpio) pwmTest = {};
     }
   }
@@ -627,7 +628,10 @@ static void handlePwmTest() {
     JsonObject row = outputs.add<JsonObject>();
     row["pin"] = player.gpio;
     // Arduino-ESP32 setzt bei 100 % den Hardware-Zähler auf 256.
-    row["level"] = min<uint32_t>(255, ledcRead(player.gpio));
+    const auto level = uint8_t(min<uint32_t>(255, ledcRead(player.gpio)));
+    row["level"] = level;
+    row["activeLow"] = player.output.activeLow();
+    row["brightness"] = patternLevel(level, player.output.activeLow());
   }
   guard.unlock();
   String json;
@@ -745,7 +749,7 @@ static void cliHelp() {
     "group list                        : Gruppen anzeigen\n"
     "group add <id> <name>             : Gruppe anlegen (enabled=1)\n"
     "group set <id> enabled <0|1>      : Gruppe schalten\n"
-    "group set <id> inverted <0|1>     : Pattern invertieren\n"
+    "group set <id> inverted <0|1>     : 1 = Active Low (aus = HIGH)\n"
     "group set <id> name <text>        : Namen ändern\n"
     "group del <id>                    : Gruppe löschen\n"
     "\n-- Patterns --\n"

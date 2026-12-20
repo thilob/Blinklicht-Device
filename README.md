@@ -101,7 +101,7 @@ Beispiel für ein Doppelblitz-Pattern:
 ### PWM-Diagnose
 
 Im Reiter **PWM-Diagnose** wählst du einen eingerichteten GPIO. **Aus** und **Ein**
-setzen ihn auf 0 bzw. 255. **Wert testen** übernimmt den Schieberegler. **Fade**
+setzen die Helligkeit auf 0 bzw. 255 und berücksichtigen die Gruppenpolarität. **Wert testen** übernimmt den Schieberegler. **Fade**
 blendet in je zwei Sekunden auf und ab. Die Testinvertierung gilt für Schieberegler
 und Fade unabhängig von der Gruppe. Auch ein Ausgang einer ausgeschalteten Gruppe
 kann so kurzzeitig leuchten.
@@ -116,9 +116,11 @@ am Pin noch die Helligkeit der LED.
 - Mit `group set 3 inverted 1` invertierst du Gruppe 3 über die serielle Konsole. `group set 3 inverted 0` stellt sie zurück.
 - Unter **Gruppen → Bearbeiten → Invertiert** kannst du für jede Gruppe **Ja** oder **Nein** wählen.
   Mit **Übernehmen** und anschließend **Speichern & anwenden** wird die Einstellung auf dem Gerät gespeichert.
-- Bei **Ja** wird jeder Helligkeitswert zu `255 - Wert`. Das gilt auch für Übergänge und Pausen.
-  Zeitablauf und Phase bleiben gleich. Deaktivierte Gruppen bleiben aus. Bestehende Gruppen ohne
-  diese Einstellung verwenden **Nein**.
+- **Ja** ist die elektrische Einstellung **Active Low** für gemeinsam versorgte LEDs mit geschalteter Minusleitung.
+  Erst am GPIO wird die Helligkeit mit `255 - Wert` umgerechnet. Aus, Pausen mit Level 0 und deaktivierte
+  Gruppen ergeben HIGH (255), volle Helligkeit ergibt LOW (0). Bei **Nein** gilt Active High.
+  Die Pattern selbst verwenden immer 0 für aus und 255 für an. Bereits umgekehrt angelegte
+  Pattern vor der Umstellung normalisieren. Die Einstellung gilt ab Einrichtung des PWM-Ausgangs.
 - Mehrere Ausgänge können zu **Gruppen** zusammengefasst werden.  
 - Eine Gruppe kann komplett **ein- oder ausgeschaltet** werden.  
 - Ist eine Gruppe aus, bleiben die LEDs dunkel (das Pattern pausiert).  

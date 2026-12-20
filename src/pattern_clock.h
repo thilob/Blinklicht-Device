@@ -35,7 +35,7 @@ public:
     last = now;
   }
 
-  uint8_t sample(uint32_t now, bool enabled, bool inverted) {
+  uint8_t sample(uint32_t now, bool enabled) {
     const uint32_t dt = now - last;
     last = now;
     if (!enabled || steps.empty()) return 0;
@@ -54,6 +54,6 @@ public:
         level = uint8_t((prev * (d - pos) + level * pos + d / 2) / d);
       }
     }
-    return inverted ? 255 - level : level;
+    return level;
   }
 };

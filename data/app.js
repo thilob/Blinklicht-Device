@@ -859,7 +859,7 @@ function openGroupModal(index = -1) {
   enabledSelect.addEventListener("change", () => working.enabled = enabledSelect.value === "true");
 
   const invertedSelect = el("select");
-  invertedSelect.innerHTML = '<option value="false">Nein</option><option value="true">Ja</option>';
+  invertedSelect.innerHTML = '<option value="false">Nein · Active High</option><option value="true">Ja · Active Low</option>';
   invertedSelect.value = String(working.inverted);
   invertedSelect.addEventListener("change", () => working.inverted = invertedSelect.value === "true");
 
@@ -872,7 +872,7 @@ function openGroupModal(index = -1) {
 
   setModalContent({
     title: index >= 0 ? `Gruppe ${working.id} bearbeiten` : "Neue Gruppe",
-    subtitle: "Bei invertierter Ausgabe werden helle Schritte dunkel und dunkle Schritte hell. Die Zeiten bleiben gleich.",
+    subtitle: "Bei gemeinsamem Pluspol Active Low wählen. Aus bedeutet dann HIGH, volle Helligkeit LOW.",
     content,
     onSave: () => {
       const duplicate = state.groups.some((group, gidx) => gidx !== index && Number(group.id) === Number(working.id));
@@ -1121,7 +1121,7 @@ function renderGroups() {
     statusChip.style.background = group.enabled ? accent.bgSoft : "";
     statusChip.style.color = group.enabled ? accent.text : "";
     tags.appendChild(statusChip);
-    if (group.inverted) tags.appendChild(el("div", "group-chip", "Invertiert"));
+    if (group.inverted) tags.appendChild(el("div", "group-chip", "Active Low"));
     tags.appendChild(el("div", "group-chip", formatOutputCount(assignedLights.length)));
     body.appendChild(tags);
     body.appendChild(el("div", "entity-copy", `Zugeordnet: ${describeGroupLights(group.id)}`));
@@ -1361,13 +1361,15 @@ function renderPwm(data) {
     ? `GPIO ${data.pin} · ${data.mode === "fade" ? "Fade" : "Testwert"}${data.inverted ? " · invertiert" : ""} · noch ${Math.ceil(data.remaining_ms / 1000)} s`
     : pins.length ? "Kein Test aktiv" : "Keine PWM-Ausgänge eingerichtet";
   const readings = $("#pwm-readings");
-  readings.replaceChildren(...data.outputs.map(({pin, level}) => {
+  readings.replaceChildren(...data.outputs.map(({pin, level, brightness, activeLow}) => {
     const row = el("div", "pwm-reading" + (pin === data.pin ? " hl" : ""));
     const bar = el("progress");
     bar.max = 255;
-    bar.value = level;
-    bar.setAttribute("aria-label", "GPIO " + pin);
-    row.append(el("span", "", "GPIO " + pin), bar, el("strong", "", level));
+    bar.value = brightness ?? level;
+    bar.setAttribute("aria-label", "Helligkeit GPIO " + pin);
+    const label = el("span", "", "GPIO " + pin);
+    if (activeLow) label.append(el("div", "note", "Active Low"));
+    row.append(label, bar, el("strong", "", level));
     return row;
   }));
 }

@@ -30,17 +30,24 @@ struct PwmTest {
 // Der Kanal bleibt Teil der gespeicherten Konfiguration.
 class PwmOutput {
 public:
-  bool attach(int pin, int channel) {
+  bool attach(int pin, int channel, bool activeLow = false) {
     if (gpio >= 0 || pin < 0 || channel < 0 || channel >= MAX_LEDC_CHANNELS) return false;
     if (!ledcAttachChannel(pin, LEDC_FREQ_HZ, LEDC_RES_BITS, channel)) return false;
     gpio = pin;
+    lowActive = activeLow;
     if (write(0)) return true;
     detach();
     return false;
   }
 
-  bool write(uint8_t level) {
+  void setActiveLow(bool activeLow) { lowActive = activeLow; }
+  bool activeLow() const { return lowActive; }
+
+  // Erst am GPIO umrechnen. Auch Start, Pause, Diagnose und Abmelden
+  // verwenden damit dieselbe elektrische Definition von "aus".
+  bool write(uint8_t brightness) {
     if (gpio < 0) return false;
+    const uint8_t level = patternLevel(brightness, lowActive);
     if (level == lastLevel) return true;
     if (!ledcWrite(gpio, level)) return false;
     lastLevel = level;
@@ -58,5 +65,6 @@ public:
 
 private:
   int gpio = -1;
+  bool lowActive = false;
   int lastLevel = -1;
 };

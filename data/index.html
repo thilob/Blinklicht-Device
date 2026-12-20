@@ -190,8 +190,8 @@
         <ul>
           <li><b>ID</b>: Eindeutige Gruppennummer (frei wählbar).</li>
           <li><b>Aktiv</b> schaltet die Gruppe ein. Beim Ausschalten pausiert das Pattern.</li>
-          <li><b>Invertiert</b> kehrt die Helligkeit aller Ausgänge dieser Gruppe um. Auch Pausen werden hell.
-            Eine deaktivierte Gruppe bleibt aus.</li>
+          <li><b>Invertiert (Active Low)</b> für LEDs mit gemeinsamem Pluspol. Bei ausgeschalteter Gruppe
+            und in dunklen Pausen liegt der Ausgang auf HIGH.</li>
           <li><b>Aktion</b>: Gruppe löschen.</li>
         </ul>
       </div>
@@ -250,13 +250,13 @@
               <button class="btn btn-acc" id="pwm-fade">Fade</button>
             </div>
           </fieldset>
-          <p class="note">Ein und Aus setzen direkt 255 und 0. Der Fade blendet in je zwei Sekunden auf und ab. Die Testeinstellungen werden nicht gespeichert.</p>
+          <p class="note">Ein und Aus berücksichtigen die Gruppenpolarität. Die Testinvertierung gilt nur für den Regler und den Fade. Der Fade blendet in je zwei Sekunden auf und ab.</p>
           <p id="pwm-status">Lade Ausgänge…</p>
           <button class="btn btn-warn" id="pwm-stop" disabled>Test beenden</button>
         </div>
         <div>
           <h3 style="margin:0">PWM-Werte</h3>
-          <p class="note">Momentaufnahme der LEDC-Werte von 0 bis 255. Kurze Blitze können zwischen zwei Abfragen liegen.</p>
+          <p class="note">Der Balken zeigt die berechnete Helligkeit, die Zahl den elektrischen PWM-Wert. Bei Active Low bedeutet 255 aus und 0 an.</p>
           <div id="pwm-readings"></div>
         </div>
       </div>
